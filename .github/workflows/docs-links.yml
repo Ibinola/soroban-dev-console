@@ -2,6 +2,7 @@ name: Docs Links
 
 # Fails when a Markdown link points at a file or heading that does not exist.
 # Offline and deterministic: external URLs are not fetched.
+# Issue #1544: Validates docs links on pull requests touching Markdown files.
 
 on:
   pull_request:

@@ -557,3 +557,50 @@ contract-tests:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @soroban-dev-console/api-contracts test:contracts
+  # Issue #1541: Web lint and typecheck on pull requests
+  web-lint:
+    name: Web Lint & Typecheck
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --prefer-offline
+      - run: npm run lint --workspace=apps/web
+      - run: npm run typecheck --workspace=apps/web
+
+  # Issue #1542: API tests on pull requests
+  api-tests:
+    name: API Tests
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --prefer-offline
+      - run: npm test --workspace=apps/api
+
+  # Issue #1543: npm audit report artifact
+  npm-audit:
+    name: NPM Audit
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm audit --json > npm-audit-report.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-report
+          path: npm-audit-report.json
