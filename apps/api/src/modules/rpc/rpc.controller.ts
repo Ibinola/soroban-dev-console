@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, Req, Sse
 import { Observable, interval, Subject, takeUntil } from "rxjs";
 import type { Request, Response } from "express";
 import { RpcRateLimitGuard } from "./rpc-rate-limit.guard.js";
+import { rpcCircuitBreakers, sanitizeCircuitSnapshots } from "../../lib/circuit-breaker.js";
 import { RpcService } from "./rpc.service.js";
 import { RpcCacheService } from "./rpc-cache.service.js";
 import { RpcFailoverService } from "./rpc-failover.service.js";
@@ -12,7 +13,9 @@ import {
   ApiResponse,
 } from "@devconsole/api-contracts";
 
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
 @UseGuards(RpcRateLimitGuard)
+@ApiTags("rpc")
 @Controller("rpc")
 export class RpcController {
   constructor(
@@ -22,18 +25,34 @@ export class RpcController {
     private readonly failover: RpcFailoverService,
   ) {}
 
-  @Get("endpoints/status")
-  getEndpointStatus(@Req() req: Request) {
+  private assertInternalRequest(req: Request): void {
     const ip = req.ip || req.socket?.remoteAddress;
     if (ip !== "::1" && ip !== "127.0.0.1" && ip !== "::ffff:127.0.0.1") {
       throw new ForbiddenException("Only internal localhost requests allowed");
     }
+  }
+
+  @ApiOperation({ summary: "Get endpoint status" })
+  @Get("endpoints/status")
+  getEndpointStatus(@Req() req: Request) {
+    this.assertInternalRequest(req);
     return {
       success: true,
       data: this.failover.getStatus(),
     };
   }
 
+  @ApiOperation({ summary: "Get sanitized circuit breaker state" })
+  @Get("circuits/status")
+  getCircuitStatus(@Req() req: Request) {
+    this.assertInternalRequest(req);
+    return {
+      success: true,
+      data: sanitizeCircuitSnapshots(rpcCircuitBreakers.snapshot()),
+    };
+  }
+
+  @ApiOperation({ summary: "Proxy rpc" })
   @Post(":network")
   async proxyRpc(
     @Param("network") network: string,
@@ -51,6 +70,7 @@ export class RpcController {
     return proxied.body;
   }
 
+  @ApiOperation({ summary: "Simulate transaction" })
   @Post(":network/simulate")
   async simulateTransaction(
     @Param("network") network: string,
@@ -72,6 +92,7 @@ export class RpcController {
     };
   }
 
+  @ApiOperation({ summary: "Send transaction" })
   @Post(":network/send")
   async sendTransaction(
     @Param("network") network: string,
@@ -93,6 +114,7 @@ export class RpcController {
     };
   }
 
+  @ApiOperation({ summary: "Get transaction" })
   @Post(":network/status")
   async getTransaction(
     @Param("network") network: string,
@@ -116,6 +138,7 @@ export class RpcController {
 
   // ── Issue #691: Cache TTL config & invalidation ─────────────────────────────
 
+  @ApiOperation({ summary: "Get cache config" })
   @Get("cache/config")
   getCacheConfig() {
     return {
@@ -124,6 +147,7 @@ export class RpcController {
     };
   }
 
+  @ApiOperation({ summary: "Update cache config" })
   @Patch("cache/config")
   updateCacheConfig(
     @Body() body: { method: string; ttlMs: number },
@@ -135,12 +159,14 @@ export class RpcController {
     };
   }
 
+  @ApiOperation({ summary: "Flush all cache" })
   @Delete("cache/all")
   flushAllCache() {
     this.rpcCache.flushAll();
     return { success: true, message: "Cache flushed" };
   }
 
+  @ApiOperation({ summary: "Invalidate cache" })
   @Delete("cache")
   invalidateCache(
     @Query("method") method?: string,
@@ -155,6 +181,7 @@ export class RpcController {
 
   // ── Issue #693: Dedup stats ─────────────────────────────────────────────────
 
+  @ApiOperation({ summary: "Get dedup stats" })
   @Get("dedup/stats")
   getDedupStats() {
     return {

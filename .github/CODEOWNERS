@@ -10,8 +10,19 @@
 # Frontend app
 apps/web/           @Ibinola
 
+# Web modules
+apps/web/app/         @Ibinola
+apps/web/components/  @Ibinola
+apps/web/lib/         @Ibinola
+apps/web/store/       @Ibinola
+
 # Backend API
 apps/api/           @Ibinola
+
+# API modules
+apps/api/src/modules/ @Ibinola
+apps/api/src/lib/     @Ibinola
+apps/api/src/auth/    @Ibinola
 
 # Smart contracts
 contracts/          @Ibinola

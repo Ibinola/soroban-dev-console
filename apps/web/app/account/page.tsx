@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Horizon } from "@stellar/stellar-sdk";
 import {
   Wallet,
@@ -13,7 +13,10 @@ import {
   ArrowUpRight,
   Zap,
   WifiOff,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@devconsole/ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@devconsole/ui";
@@ -50,6 +53,11 @@ interface AccountData {
   numSubentries: number;
   signers: Array<{ key: string; weight: number; type: string }>;
   thresholds: { low_threshold: number; med_threshold: number; high_threshold: number };
+}
+
+interface SequenceSample {
+  value: string;
+  observedAt: string;
 }
 
 interface RecentOp {
@@ -103,6 +111,7 @@ function DisconnectedState() {
           <h2 className="text-xl font-semibold">No Wallet Connected</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Connect your wallet to view balances, recent activity, and developer tools.
+            Account refresh is unavailable until a wallet is connected.
           </p>
         </div>
         <Alert className="max-w-md">
@@ -128,9 +137,15 @@ export default function AccountDashboard() {
   const [recentOps, setRecentOps] = useState<RecentOp[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [sequenceHistory, setSequenceHistory] = useState<SequenceSample[]>([]);
+  const [sequenceUpdatedAt, setSequenceUpdatedAt] = useState<string | null>(null);
+
+  // #1577: bumped on every new request and on disconnect, so late replies are dropped.
+  const requestRef = useRef(0);
 
   const fetchAccountData = useCallback(async () => {
     if (!address) return;
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError("");
 
@@ -143,6 +158,8 @@ export default function AccountDashboard() {
         server.loadAccount(address),
         server.operations().forAccount(address).order("desc").limit(10).call(),
       ]);
+
+      if (requestId !== requestRef.current) return;
 
       setAccountData({
         accountId: account.id,
@@ -161,6 +178,26 @@ export default function AccountDashboard() {
         },
       });
 
+      const observedAt = new Date().toISOString();
+      const storageKey = `devconsole:sequence-history:${address}`;
+      let history: SequenceSample[] = [];
+      try {
+        const stored = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+        if (Array.isArray(stored)) history = stored;
+      } catch {
+        history = [];
+      }
+      history = [{ value: account.sequence, observedAt }, ...history]
+        .filter((entry, index, all) => all.findIndex((e) => e.value === entry.value) === index)
+        .slice(0, 5);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(history));
+      } catch {
+        history = history.slice(0, 1);
+      }
+      setSequenceHistory(history);
+      setSequenceUpdatedAt(observedAt);
+
       setRecentOps(
         (opsPage.records as any[]).map((op) => ({
           id: op.id,
@@ -171,6 +208,7 @@ export default function AccountDashboard() {
         })),
       );
     } catch (err: any) {
+      if (requestId !== requestRef.current) return;
       const is404 =
         err.message?.includes("404") ||
         err.message?.includes("not found") ||
@@ -183,15 +221,39 @@ export default function AccountDashboard() {
       setAccountData(null);
       setRecentOps([]);
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, [address, getActiveNetworkConfig]);
 
   useEffect(() => {
-    if (isConnected && address) fetchAccountData();
-  }, [address, currentNetwork, fetchAccountData]);
+    if (isConnected && address) {
+      fetchAccountData();
+      return;
+    }
+    requestRef.current += 1;
+    setAccountData(null);
+    setRecentOps([]);
+    setSequenceHistory([]);
+    setSequenceUpdatedAt(null);
+    setError("");
+    setLoading(false);
+  }, [isConnected, address, currentNetwork, fetchAccountData]);
 
   if (!isConnected || !address) return <DisconnectedState />;
+
+  const accountExplorerUrl =
+    currentNetwork === "mainnet" || currentNetwork === "testnet"
+      ? `https://stellar.expert/explorer/${currentNetwork === "mainnet" ? "public" : "testnet"}/account/${address}`
+      : null;
+
+  const copyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      toast.success("Address copied");
+    } catch {
+      toast.error("Could not copy address");
+    }
+  };
 
   const xlmBalance = accountData?.balances.find((b) => b.asset_type === "native");
   const trustlines = accountData?.balances.filter((b) => b.asset_type !== "native") ?? [];
@@ -212,6 +274,21 @@ export default function AccountDashboard() {
             Account Dashboard
           </h1>
           <p className="mt-1 font-mono text-sm text-muted-foreground">{address}</p>
+          <div className="mt-1 flex items-center gap-3">
+            <Button variant="ghost" size="sm" onClick={copyAddress} aria-label="Copy address">
+              <Copy className="mr-1 h-3 w-3" /> Copy address
+            </Button>
+            {accountExplorerUrl && (
+              <a
+                href={accountExplorerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 text-xs text-blue-500 hover:underline"
+              >
+                View account <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
           <Badge variant="outline" className="mt-2">
             {currentNetwork.toUpperCase()}
           </Badge>
@@ -290,7 +367,32 @@ export default function AccountDashboard() {
             {loading ? (
               <Skeleton className="h-8 w-full" />
             ) : accountData ? (
-              <p className="font-mono text-xl">{accountData.sequence}</p>
+              <div className="space-y-2">
+                <p className="font-mono text-xl">{accountData.sequence}</p>
+                {sequenceUpdatedAt && (
+                  <p className="text-xs text-muted-foreground">
+                    Refreshed {new Date(sequenceUpdatedAt).toLocaleTimeString()}
+                  </p>
+                )}
+                {sequenceHistory.length > 1 && (
+                  <div className="border-t pt-2">
+                    <p className="text-xs font-medium">Recent values</p>
+                    <ul className="mt-1 space-y-1">
+                      {sequenceHistory.slice(1).map((sample) => (
+                        <li
+                          key={sample.observedAt}
+                          className="flex justify-between gap-3 font-mono text-xs"
+                        >
+                          <span>{sample.value}</span>
+                          <span className="text-muted-foreground">
+                            {new Date(sample.observedAt).toLocaleTimeString()}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             ) : (
               <p className="text-muted-foreground">N/A</p>
             )}

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import {
   Injectable,
+  Logger,
   NotFoundException,
   ForbiddenException,
   GoneException,
@@ -18,6 +19,7 @@ import {
 } from "../../lib/domain-events.js";
 import { AuditService } from "../../lib/audit.service.js";
 import { randomBytes } from "crypto";
+import { isMalformedShareToken, recordShareResolveFailure } from "./share-resolve-metrics.js";
 import { getCorrelationId } from "../../lib/request-context.js";
 function sortJsonKeys(obj: any): any {
   if (obj === null || typeof obj !== 'object') {
@@ -34,9 +36,11 @@ function sortJsonKeys(obj: any): any {
   return result;
 }
 
-import { IsString, IsOptional, IsObject, IsInt, Min, IsIn } from "class-validator";
+import { IsString, IsOptional, IsInt, Min, Max, IsIn } from "class-validator";
 import { Type } from "class-transformer";
 import { PrismaService } from "../../lib/prisma.service.js";
+import { sanitizeSnapshotPayload } from "./share-payload-sanitizer.js";
+import { normalizePagination, toPaginatedEnvelope } from "../../lib/pagination.js";
 
 export class CreateShareDto {
   @IsString()
@@ -46,26 +50,75 @@ export class CreateShareDto {
   @IsString()
   label?: string;
 
-  @IsObject()
-  snapshotJson!: Prisma.InputJsonValue;
+  /**
+   * Raw workspace snapshot. The shared contract (`@devconsole/api-contracts`)
+   * sends this as a JSON string; legacy API clients send an object. The service
+   * normalizes both forms and enforces size/depth limits after parsing.
+   */
+  @IsOptional()
+  snapshotJson?: Prisma.InputJsonValue | string;
+
+  /**
+   * Issue #1122: When true (default), sensitive RPC custom headers and secret
+   * tokens embedded in the snapshot are stripped before persisting.
+   */
+  @IsOptional()
+  excludeCustomAuthHeaders?: boolean;
 
   @IsOptional()
   @IsString()
   expiresAt?: string;
+
+  /** Seconds from now until the share expires (used by the web client). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expiresInSeconds?: number;
 }
 
-/** BE-005: Pagination and filtering for share list */
+/** #1581: share list page size when the caller sends none, and the largest allowed. */
+export const SHARE_LIST_DEFAULT_PAGE_SIZE = 20;
+export const SHARE_LIST_MAX_PAGE_SIZE = 100;
+
+/** #1581: 400 instead of silently clamping an oversized page. */
+export function assertShareListBounds(query: { pageSize?: number; take?: number }) {
+  for (const name of ["pageSize", "take"] as const) {
+    const value = query[name];
+    if (value !== undefined && Number(value) > SHARE_LIST_MAX_PAGE_SIZE) {
+      throw new BadRequestException(`${name} must not be greater than ${SHARE_LIST_MAX_PAGE_SIZE}`);
+    }
+  }
+}
+
+/** Pagination and filtering for share list */
 export class ListSharesDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
+  pageSize?: number;
+
+  /** Legacy offset (backward compatibility). */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
   skip?: number;
 
+  /** Legacy page size (backward compatibility). */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
   take?: number;
 
   @IsOptional()
@@ -75,6 +128,22 @@ export class ListSharesDto {
   @IsOptional()
   @IsIn(["asc", "desc"])
   sortOrder?: "asc" | "desc";
+}
+
+export const SHARE_SORT_FIELDS = ["createdAt", "expiresAt"] as const;
+export const SHARE_SORT_ORDERS = ["asc", "desc"] as const;
+
+/** #1557: reject unsupported sort input; omitted values fall back to newest first. */
+export function resolveShareSort(sortBy?: string, sortOrder?: string) {
+  const field = sortBy ?? "createdAt";
+  const order = sortOrder ?? "desc";
+  if (!(SHARE_SORT_FIELDS as readonly string[]).includes(field)) {
+    throw new BadRequestException(`sortBy must be one of: ${SHARE_SORT_FIELDS.join(", ")}`);
+  }
+  if (!(SHARE_SORT_ORDERS as readonly string[]).includes(order)) {
+    throw new BadRequestException(`sortOrder must be one of: ${SHARE_SORT_ORDERS.join(", ")}`);
+  }
+  return { [field]: order };
 }
 
 export class ForkShareDto {
@@ -88,13 +157,16 @@ const MAX_EXPIRY_YEARS = 1;
 const MAX_SNAPSHOT_SIZE_BYTES = 500_000; // 500KB limit
 const MAX_JSON_DEPTH = 10;
 
-/** BE-005: Pagination response envelope */
+/** Paginated list response envelope */
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
+  meta: {
+    skip?: number;
+    take?: number;
     total: number;
-    skip: number;
-    take: number;
+    page: number;
+    pageSize: number;
+    hasNext: boolean;
   };
 }
 
@@ -110,6 +182,8 @@ interface PublicShareView {
 
 @Injectable()
 export class SharesService {
+  private readonly logger = new Logger(SharesService.name);
+
   constructor(
     private readonly repository: SharesRepository,
     private readonly workspacesRepository: WorkspacesRepository,
@@ -129,24 +203,19 @@ export class SharesService {
       throw new ForbiddenException("You do not own this workspace");
     }
 
-    // DEVOPS-002: Validate expiration date
-    if (dto.expiresAt) {
-      const expiryDate = new Date(dto.expiresAt);
-      const maxExpiry = new Date();
-      maxExpiry.setFullYear(maxExpiry.getFullYear() + MAX_EXPIRY_YEARS);
-      
-      if (expiryDate <= new Date()) {
-        throw new BadRequestException("Share expiration date must be in the future");
-      }
-      if (expiryDate > maxExpiry) {
-        throw new BadRequestException(
-          `Share expiration date cannot exceed ${MAX_EXPIRY_YEARS} year from now`,
-        );
-      }
-    }
+    // DEVOPS-002: Validate expiration date (computed from either contract).
+    const expiresAt = this.resolveExpiry(dto);
+
+    // Issue #1122: Normalize the snapshot and strip sensitive RPC headers when
+    // enabled (checked by default in the share creation modal).
+    const snapshotObject = this.normalizeSnapshot(dto.snapshotJson);
+    const excludeSensitive = dto.excludeCustomAuthHeaders !== false;
+    const sanitized = excludeSensitive
+      ? sanitizeSnapshotPayload(snapshotObject)
+      : { snapshot: snapshotObject, detectedSensitiveKeys: [], sanitized: false };
 
     // BE-321: Deterministic serialization to ensure consistent state hashing and rebuilds
-    const deterministicSnapshot = sortJsonKeys(dto.snapshotJson);
+    const deterministicSnapshot = sortJsonKeys(sanitized.snapshot);
 
     // DEVOPS-002: Validate snapshot JSON size and depth
     const snapshotString = JSON.stringify(deterministicSnapshot);
@@ -169,7 +238,7 @@ export class SharesService {
         token,
         label: dto.label,
         snapshotJson: deterministicSnapshot,
-        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        expiresAt,
       },
     });
     
@@ -186,9 +255,23 @@ export class SharesService {
       resourceType: "share",
       resourceId: share.id,
       summary: `Created share for workspace ${dto.workspaceId}`,
-      metadata: { workspaceId: dto.workspaceId, label: dto.label, correlationId },
+      metadata: {
+        workspaceId: dto.workspaceId,
+        label: dto.label,
+        correlationId,
+        ...(sanitized.sanitized
+          ? { sensitiveHeadersStripped: sanitized.detectedSensitiveKeys }
+          : {}),
+      },
     });
-    return share;
+
+    // Issue #1122: surface sanitization outcome so the web client can render a
+    // warning badge when sensitive headers were detected and removed.
+    return {
+      ...share,
+      sanitized: sanitized.sanitized,
+      strippedSensitiveKeys: sanitized.detectedSensitiveKeys,
+    };
   }
 
   /**
@@ -198,12 +281,20 @@ export class SharesService {
   @MapDbErrors()
   async resolve(token: string, ip?: string, userAgent?: string): Promise<PublicShareView> {
     const share = await this.repository.findUnique({ where: { token } });
-    if (!share) throw new NotFoundException("Share link not found");
+    if (!share) {
+      // Issue #945: log failed resolution attempts — repeated misses from a
+      // single IP are a signal of share-token enumeration.
+      const reason = isMalformedShareToken(token) ? "malformed" : "not_found";
+      this.logger.warn(recordShareResolveFailure(reason, token, ip));
+      throw new NotFoundException("Share link not found");
+    }
 
     if (share.revokedAt) {
+      this.logger.warn(recordShareResolveFailure("revoked", token, ip));
       throw new ForbiddenException("Share link has been revoked");
     }
     if (share.expiresAt && share.expiresAt < new Date()) {
+      this.logger.warn(recordShareResolveFailure("expired", token, ip));
       throw new GoneException("Share link has expired");
     }
 
@@ -286,8 +377,10 @@ export class SharesService {
       throw new ForbiddenException("You do not own this workspace");
     }
 
-    const skip = query.skip ?? 0;
-    const take = query.take ?? 20;
+    assertShareListBounds(query);
+    const { page, pageSize, skip, take } = normalizePagination(query, {
+      pageSize: SHARE_LIST_DEFAULT_PAGE_SIZE,
+    });
     const sortBy = query.sortBy ?? "createdAt";
     const sortOrder = query.sortOrder ?? "desc";
 
@@ -305,7 +398,7 @@ export class SharesService {
     const [data, total] = await Promise.all([
       this.repository.findMany({
         where,
-        orderBy: { [sortBy]: sortOrder },
+        orderBy,
         select,
         skip,
         take,
@@ -313,7 +406,26 @@ export class SharesService {
       this.repository.count({ where }),
     ]);
 
-    return { data, pagination: { total, skip, take } };
+    // Issue #1115: attach each share's most recent recipient-access timestamp.
+    const shareIds = data.map((s: { id: string }) => s.id);
+    const lastAccessRows = shareIds.length
+      ? await this.prisma.shareAccessLog.groupBy({
+          by: ["shareId"],
+          where: { shareId: { in: shareIds } },
+          _max: { accessedAt: true },
+        })
+      : [];
+    const lastAccessedByShareId = new Map(
+      lastAccessRows.map((row) => [row.shareId, row._max.accessedAt ?? null]),
+    );
+    const dataWithLastAccessed = data.map((s: { id: string }) => ({
+      ...s,
+      lastAccessedAt: lastAccessedByShareId.get(s.id) ?? null,
+    }));
+
+    // #1556: also report the effective offset window alongside page/pageSize.
+    const envelope = toPaginatedEnvelope(dataWithLastAccessed, total, page, pageSize);
+    return { ...envelope, meta: { ...envelope.meta, skip, take } };
   }
 
   @MapDbErrors()
@@ -410,6 +522,72 @@ export class SharesService {
   async cleanup(): Promise<{ deleted: number }> {
     const deleted = await this.repository.deleteExpiredAndRevoked();
     return { deleted };
+  }
+
+  /** #1558: owner-scoped purge of one workspace's expired and revoked shares. */
+  @MapDbErrors()
+  async cleanupForWorkspace(workspaceId: string, ownerKey: string): Promise<{ deleted: number }> {
+    const workspace = await this.workspacesRepository.findUnique({
+      where: { id: workspaceId },
+    });
+    if (!workspace) throw new NotFoundException("Workspace not found");
+    if (workspace.ownerKey !== ownerKey) {
+      throw new ForbiddenException("You do not own this workspace");
+    }
+
+    const deleted = await this.repository.deleteExpiredAndRevokedForWorkspace(workspaceId);
+    void this.audit.log({
+      actor: ownerKey,
+      action: "share.workspace_cleanup",
+      resourceType: "workspace",
+      resourceId: workspaceId,
+      summary: `Removed ${deleted} expired or revoked shares`,
+    });
+    return { deleted };
+  }
+
+  /**
+   * Accept a snapshot as either an object (legacy callers) or a JSON string
+   * (the shared web contract). Rejects scalars/arrays with a clear error.
+   */
+  private normalizeSnapshot(raw: unknown): Prisma.InputJsonValue {
+    let parsed: unknown;
+    if (typeof raw === "string") {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new BadRequestException("snapshotJson must be a valid JSON object or JSON string");
+      }
+    } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+      parsed = raw;
+    } else {
+      throw new BadRequestException("snapshotJson is required and must be a JSON object (or JSON string)");
+    }
+    return parsed as Prisma.InputJsonValue;
+  }
+
+  /** Resolve the effective expiry from either contract field, bounding it to MAX_EXPIRY_YEARS. */
+  private resolveExpiry(dto: CreateShareDto): Date | null {
+    let expiresAt: Date | null = null;
+    if (dto.expiresInSeconds !== undefined) {
+      expiresAt = new Date(Date.now() + dto.expiresInSeconds * 1000);
+    } else if (dto.expiresAt) {
+      expiresAt = new Date(dto.expiresAt);
+    }
+    if (!expiresAt) return null;
+
+    const maxExpiry = new Date();
+    maxExpiry.setFullYear(maxExpiry.getFullYear() + MAX_EXPIRY_YEARS);
+
+    if (expiresAt <= new Date()) {
+      throw new BadRequestException("Share expiration date must be in the future");
+    }
+    if (expiresAt > maxExpiry) {
+      throw new BadRequestException(
+        `Share expiration date cannot exceed ${MAX_EXPIRY_YEARS} year from now`,
+      );
+    }
+    return expiresAt;
   }
 
   /**
