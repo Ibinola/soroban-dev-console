@@ -36,6 +36,7 @@ import { toast } from "sonner";
 import { validateXdr, XDR_TYPE_NAMES } from "@/lib/xdr-schema-validator";
 import { isAcceptedXdrFile, readXdrFileAsText, ACCEPTED_XDR_FILE_EXTENSIONS } from "@/lib/xdr-file-reader";
 import { findBase64ErrorPosition, type XdrErrorLocation } from "@/lib/xdr-error-locator";
+import { buildStellarCliCommand, type XdrCliCommandType } from "@/lib/xdr-cli-command";
 // Issue #938: Secret key detector
 import { containsSecret, useSecretPasteGuard } from "@/lib/secret-redaction";
 
@@ -367,6 +368,7 @@ export default function XdrToolsPage() {
   const [secretAlert, setSecretAlert] = useState(false);
   // Issue #1111: JSON beautifier indentation preference, persisted per-browser.
   const [jsonIndent, setJsonIndent] = useState<JsonIndentOption>(() => loadJsonIndentPreference());
+  const [cliCommandType] = useState<XdrCliCommandType>("xdr-decode");
   const decoded = decodedValue !== null ? formatDecodedJson(decodedValue, jsonIndent) : null;
 
   // Encoder state
@@ -428,6 +430,7 @@ export default function XdrToolsPage() {
   // Issue #937: validate using XDR schema validator
   const decodeAndSetState = (input: string) => {
     setDecodeError(null);
+    setErrorLocation(null);
     setDecodedValue(null);
     setDetectedType(null);
 
@@ -445,6 +448,19 @@ export default function XdrToolsPage() {
       // XDR-schema mismatches can't get a precise byte offset.
       setErrorLocation(findBase64ErrorPosition(input));
       toast.error("Decoding failed");
+    }
+  };
+
+  const handleDecode = () => decodeAndSetState(decodeInput);
+
+  // #1579: copy the formatted JSON and report whether it worked.
+  const copyDecodedJson = async () => {
+    if (!decoded) return;
+    try {
+      await navigator.clipboard.writeText(decoded);
+      toast.success("Decoded JSON copied");
+    } catch {
+      toast.error("Could not copy decoded JSON");
     }
   };
 
@@ -614,8 +630,14 @@ export default function XdrToolsPage() {
                   >
                     <Link2 className="h-4 w-4" />
                   </Button>
-                  <Button variant="outline" onClick={clearAll} disabled={!decodeInput} aria-label="Clear input">
-                    <Trash2 className="h-4 w-4" />
+                  <Button
+                    variant="outline"
+                    onClick={clearAll}
+                    disabled={!decodeInput && !decodeError && decodedValue === null}
+                    aria-label="Clear input and output"
+                  >
+                    <Trash2 className="mr-1 h-4 w-4" />
+                    Clear
                   </Button>
                 </div>
                 {decodeError && (
@@ -674,8 +696,9 @@ export default function XdrToolsPage() {
                     </Select>
                   )}
                   {decoded && (
-                    <Button variant="ghost" size="sm" onClick={() => copyToClipboard(decoded)}>
-                      <Copy className="h-4 w-4" />
+                    <Button variant="ghost" size="sm" onClick={copyDecodedJson} aria-label="Copy decoded JSON">
+                      <Copy className="mr-1 h-4 w-4" />
+                      Copy JSON
                     </Button>
                   )}
                 </div>

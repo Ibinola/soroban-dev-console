@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import {
   BadRequestException,
@@ -24,9 +25,51 @@ import type {
   PaginatedResponse,
   SearchWorkspacesDto,
   UpdateWorkspaceDto,
+  WorkspaceExportDto,
 } from "./workspace.dto.js";
+import { normalizePagination, toPaginatedEnvelope } from "../../lib/pagination.js";
 import { ZipArchive } from "archiver";
 import { PassThrough } from "stream";
+
+export interface WorkspaceExportSource {
+  id: string;
+  name: string;
+  selectedNetwork: string;
+  ownerKey: string;
+  createdAt: Date;
+  updatedAt: Date;
+  savedContracts: Array<{ contractId: string }>;
+  savedInteractions: Array<{ id: string }>;
+  artifacts: Array<{ kind: string; hash: string | null; name: string }>;
+}
+
+export function buildWorkspaceExportSnapshot(
+  workspace: WorkspaceExportSource,
+): WorkspaceExportDto {
+  const ownerKeyFingerprint = createHash("sha256")
+    .update(workspace.ownerKey)
+    .digest("hex")
+    .slice(0, 16);
+
+  return {
+    version: API_SNAPSHOT_VERSION,
+    schemaVersion: API_SNAPSHOT_VERSION,
+    id: workspace.id,
+    name: workspace.name,
+    selectedNetwork: workspace.selectedNetwork,
+    owner: { keyFingerprint: ownerKeyFingerprint },
+    contractIds: workspace.savedContracts.map((contract) => contract.contractId),
+    savedCallIds: workspace.savedInteractions.map((interaction) => interaction.id),
+    artifactRefs: workspace.artifacts.map((artifact) => ({
+      kind: artifact.kind,
+      id: artifact.hash || artifact.name,
+    })),
+    createdAt: workspace.createdAt.getTime(),
+    updatedAt: workspace.updatedAt.getTime(),
+  };
+}
+
+import { assertExportWithinLimit } from "./export-size.js";
 
 @Injectable()
 export class WorkspacesService {
@@ -38,8 +81,7 @@ export class WorkspacesService {
 
   @MapDbErrors()
   async list(ownerKey: string, query: ListWorkspacesDto = {}): Promise<PaginatedResponse<any>> {
-    const skip = query.skip ?? 0;
-    const take = query.take ?? 20;
+    const { page, pageSize, skip, take } = normalizePagination(query);
     const sortBy = query.sortBy ?? "updatedAt";
     const sortOrder = query.sortOrder ?? "desc";
 
@@ -77,7 +119,7 @@ export class WorkspacesService {
       this.repository.count({ where }),
     ]);
 
-    return { data, pagination: { total, skip, take } };
+    return toPaginatedEnvelope(data, total, page, pageSize);
   }
 
   @MapDbErrors()
@@ -257,8 +299,7 @@ export class WorkspacesService {
 
   @MapDbErrors()
   async search(ownerKey: string, query: SearchWorkspacesDto): Promise<PaginatedResponse<any>> {
-    const skip = query.skip ?? 0;
-    const take = query.take ?? 20;
+    const { page, pageSize, skip, take } = normalizePagination(query);
     const sortBy = query.sortBy ?? "updatedAt";
     const sortOrder = query.sortOrder ?? "desc";
     const q = query.q.trim();
@@ -293,7 +334,7 @@ export class WorkspacesService {
       this.repository.count({ where }),
     ]);
 
-    return { data, pagination: { total, skip, take } };
+    return toPaginatedEnvelope(data, total, page, pageSize);
   }
 
   @MapDbErrors()
@@ -420,20 +461,8 @@ export class WorkspacesService {
       throw new NotFoundException("Workspace not found");
     }
 
-    const snapshot = {
-      version: API_SNAPSHOT_VERSION,
-      id: workspace.id,
-      name: workspace.name,
-      selectedNetwork: workspace.selectedNetwork,
-      contractIds: workspace.savedContracts.map((contract) => contract.contractId),
-      savedCallIds: workspace.savedInteractions.map((interaction) => interaction.id),
-      artifactRefs: workspace.artifacts.map((artifact) => ({
-        kind: artifact.kind,
-        id: artifact.hash || artifact.name,
-      })),
-      createdAt: workspace.createdAt.getTime(),
-      updatedAt: workspace.updatedAt.getTime(),
-    };
+    const snapshot = buildWorkspaceExportSnapshot(workspace);
+    assertExportWithinLimit(snapshot);
 
     // Export is a read-only operation; still route through the same side-effects boundary.
     await this.runMutationWithSideEffects(
@@ -509,6 +538,9 @@ export class WorkspacesService {
       metadata: a.metadata,
       createdAt: a.createdAt,
     }));
+
+    // #1560: the zip carries the nested records, so guard their uncompressed size.
+    assertExportWithinLimit({ snapshot, contracts, interactions, artifacts });
 
     this.events.emit(WORKSPACE_EXPORTED, { workspaceId: id, ownerKey });
     void this.audit.log({

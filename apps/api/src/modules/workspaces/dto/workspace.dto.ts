@@ -20,6 +20,8 @@ import {
   ValidationOptions,
   ValidationArguments,
   IsBoolean,
+  IsNotEmpty,
+  ValidateIf,
 } from "class-validator";
 import { Type, Transform } from "class-transformer";
 
@@ -127,14 +129,18 @@ export class CreateWorkspaceDto {
 
 export class UpdateWorkspaceDto {
   @ApiPropertyOptional({ example: "My workspace" })
-  @IsOptional()
+  // #1582: trim first, so a whitespace-only name is rejected as empty.
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString()
+  @IsNotEmpty({ message: "name must not be empty or whitespace only" })
   @MaxLength(120)
   @NoHtmlTags()
   name?: string;
 
   @ApiPropertyOptional({ example: "Contracts for the token project" })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString()
   @MaxLength(500)
   @NoHtmlTags()
@@ -160,6 +166,41 @@ export class UpdateWorkspaceDto {
   @IsInt()
   @Min(0)
   revision?: number;
+}
+
+export class WorkspaceExportDto {
+  @ApiProperty()
+  version!: number;
+
+  @ApiProperty()
+  schemaVersion!: number;
+
+  @ApiProperty({ example: "ws_123" })
+  id!: string;
+
+  @ApiProperty({ example: "My workspace" })
+  name!: string;
+
+  @ApiProperty({ example: "testnet" })
+  selectedNetwork!: string;
+
+  @ApiProperty()
+  owner!: { keyFingerprint: string };
+
+  @ApiProperty()
+  contractIds!: string[];
+
+  @ApiProperty()
+  savedCallIds!: string[];
+
+  @ApiProperty()
+  artifactRefs!: Array<{ kind: string; id: string }>;
+
+  @ApiProperty()
+  createdAt!: number;
+
+  @ApiProperty()
+  updatedAt!: number;
 }
 
 export class ImportWorkspaceDto {
@@ -199,8 +240,24 @@ export class ImportWorkspaceDto {
   selectedNetwork!: string;
 }
 
-/** BE-005: Pagination and filtering for workspace list */
+/** Pagination and filtering for workspace list */
 export class ListWorkspacesDto {
+  @ApiPropertyOptional({ description: "Page number (1-based). Defaults to 1." })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ description: "Page size (max 100). Defaults to 20." })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  /** Legacy offset (backward compatibility). */
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
@@ -208,11 +265,13 @@ export class ListWorkspacesDto {
   @Min(0)
   skip?: number;
 
+  /** Legacy page size (backward compatibility). */
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   take?: number;
 
   @ApiPropertyOptional()
@@ -242,13 +301,14 @@ export class ListWorkspacesDto {
   includeArchived?: boolean;
 }
 
-/** BE-005: Pagination response envelope */
+/** Paginated list response envelope */
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
+  meta: {
     total: number;
-    skip: number;
-    take: number;
+    page: number;
+    pageSize: number;
+    hasNext: boolean;
   };
 }
 
@@ -257,6 +317,22 @@ export class SearchWorkspacesDto {
   @IsString()
   q!: string;
 
+  @ApiPropertyOptional({ description: "Page number (1-based). Defaults to 1." })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ description: "Page size (max 100). Defaults to 20." })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  /** Legacy offset (backward compatibility). */
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
@@ -264,11 +340,13 @@ export class SearchWorkspacesDto {
   @Min(0)
   skip?: number;
 
+  /** Legacy page size (backward compatibility). */
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   take?: number;
 
   @ApiPropertyOptional()

@@ -16,6 +16,16 @@ Closes #
 - [ ] `npm run check-integrity` passed (if deps changed)
 - [ ] Working tree clean before push
 
+## Tests and docs
+
+- [ ] Tests added or updated (or not needed, with a reason)
+- [ ] Docs updated (or not needed)
+
+## Security
+
+- [ ] No secrets, keys or tokens in code, logs or fixtures
+- [ ] New input is validated and new endpoints check access
+
 ## Review Routing
 
 Affected Areas

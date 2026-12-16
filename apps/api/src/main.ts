@@ -10,6 +10,8 @@ import { ApiErrorFilter } from "./lib/api-error.filter.js";
 import { ApiResponseInterceptor } from "./lib/api-response.interceptor.js";
 import { CorrelationInterceptor } from "./lib/correlation.interceptor.js";
 import { DEFAULT_API_PORT } from "@devconsole/api-contracts";
+import { RuntimeConfigService } from "./modules/runtime-config/runtime-config.service.js";
+import { createMaintenanceMiddleware } from "./lib/maintenance-mode.js";
 // Issue #941: CSRF protection
 import { CsrfGuard } from "./common/guards/csrf.guard.js";
 // Issue #1138: audit rejected CORS origin attempts
@@ -59,6 +61,36 @@ async function bootstrap() {
     cors: false
   });
 
+  // #1383: do not start serving while the schema state is uncertain or locked.
+  try {
+    const prisma = app.get(PrismaService, { strict: false });
+    await assertSchemaStateCertain(
+      {
+        async readMigrationRows() {
+          try {
+            return await prisma.$queryRawUnsafe(
+              'SELECT migration_name, finished_at, rolled_back_at FROM "_prisma_migrations"',
+            );
+          } catch (error) {
+            // A database created with `db push` has no migrations table.
+            if (/no such table|does not exist/i.test(String(error))) return null;
+            throw error;
+          }
+        },
+      },
+      { timeoutMs: resolveMigrationLockTimeoutMs(), phase: "schema-check" },
+    );
+  } catch (error) {
+    if (error instanceof MigrationStartupError) {
+      console.error(
+        JSON.stringify({ level: "error", message: "migration.startup.blocked", kind: error.kind, phase: error.phase, timeoutMs: error.timeoutMs, detail: error.message }),
+      );
+      await app.close();
+      process.exit(1);
+    }
+    throw error;
+  }
+
   // Issue #1138: one allowlist source of truth for CORS AND rejection logging.
   const corsAllowlist = resolveCorsAllowlist();
   const corsRejectionRecorder = new CorsRejectionRecorder();
@@ -69,7 +101,7 @@ async function bootstrap() {
     // DEVOPS-002: Removed x-owner-key from allowedHeaders to avoid advertising
     // sensitive authentication headers in CORS preflight responses.
     // The header is still accepted and processed by the backend.
-    allowedHeaders: ["Content-Type", "Authorization", "x-request-id"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-request-id", "x-correlation-id"],
     credentials: true
   });
   app.setGlobalPrefix("api");
@@ -99,6 +131,9 @@ async function bootstrap() {
     }
     next();
   });
+  // Maintenance mode: read on every request so the toggle applies immediately.
+  const runtimeConfig = app.get(RuntimeConfigService, { strict: false });
+  app.use(createMaintenanceMiddleware(() => runtimeConfig.getMaintenanceMode()));
   app.useGlobalFilters(new ApiErrorFilter());
   // DEVOPS-001: Register correlation interceptor first to ensure all requests are traced
   app.useGlobalInterceptors(new CorrelationInterceptor(), new ApiResponseInterceptor());

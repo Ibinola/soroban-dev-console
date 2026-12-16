@@ -19,6 +19,7 @@ import {
 } from "../../lib/domain-events.js";
 import { AuditService } from "../../lib/audit.service.js";
 import { randomBytes } from "crypto";
+import { isMalformedShareToken, recordShareResolveFailure } from "./share-resolve-metrics.js";
 import { getCorrelationId } from "../../lib/request-context.js";
 function sortJsonKeys(obj: any): any {
   if (obj === null || typeof obj !== 'object') {
@@ -35,10 +36,11 @@ function sortJsonKeys(obj: any): any {
   return result;
 }
 
-import { IsString, IsOptional, IsInt, Min, IsIn } from "class-validator";
+import { IsString, IsOptional, IsInt, Min, Max, IsIn } from "class-validator";
 import { Type } from "class-transformer";
 import { PrismaService } from "../../lib/prisma.service.js";
 import { sanitizeSnapshotPayload } from "./share-payload-sanitizer.js";
+import { normalizePagination, toPaginatedEnvelope } from "../../lib/pagination.js";
 
 export class CreateShareDto {
   @IsString()
@@ -75,18 +77,48 @@ export class CreateShareDto {
   expiresInSeconds?: number;
 }
 
-/** BE-005: Pagination and filtering for share list */
+/** #1581: share list page size when the caller sends none, and the largest allowed. */
+export const SHARE_LIST_DEFAULT_PAGE_SIZE = 20;
+export const SHARE_LIST_MAX_PAGE_SIZE = 100;
+
+/** #1581: 400 instead of silently clamping an oversized page. */
+export function assertShareListBounds(query: { pageSize?: number; take?: number }) {
+  for (const name of ["pageSize", "take"] as const) {
+    const value = query[name];
+    if (value !== undefined && Number(value) > SHARE_LIST_MAX_PAGE_SIZE) {
+      throw new BadRequestException(`${name} must not be greater than ${SHARE_LIST_MAX_PAGE_SIZE}`);
+    }
+  }
+}
+
+/** Pagination and filtering for share list */
 export class ListSharesDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
+  pageSize?: number;
+
+  /** Legacy offset (backward compatibility). */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
   skip?: number;
 
+  /** Legacy page size (backward compatibility). */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
   take?: number;
 
   @IsOptional()
@@ -96,6 +128,22 @@ export class ListSharesDto {
   @IsOptional()
   @IsIn(["asc", "desc"])
   sortOrder?: "asc" | "desc";
+}
+
+export const SHARE_SORT_FIELDS = ["createdAt", "expiresAt"] as const;
+export const SHARE_SORT_ORDERS = ["asc", "desc"] as const;
+
+/** #1557: reject unsupported sort input; omitted values fall back to newest first. */
+export function resolveShareSort(sortBy?: string, sortOrder?: string) {
+  const field = sortBy ?? "createdAt";
+  const order = sortOrder ?? "desc";
+  if (!(SHARE_SORT_FIELDS as readonly string[]).includes(field)) {
+    throw new BadRequestException(`sortBy must be one of: ${SHARE_SORT_FIELDS.join(", ")}`);
+  }
+  if (!(SHARE_SORT_ORDERS as readonly string[]).includes(order)) {
+    throw new BadRequestException(`sortOrder must be one of: ${SHARE_SORT_ORDERS.join(", ")}`);
+  }
+  return { [field]: order };
 }
 
 export class ForkShareDto {
@@ -109,13 +157,16 @@ const MAX_EXPIRY_YEARS = 1;
 const MAX_SNAPSHOT_SIZE_BYTES = 500_000; // 500KB limit
 const MAX_JSON_DEPTH = 10;
 
-/** BE-005: Pagination response envelope */
+/** Paginated list response envelope */
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
+  meta: {
+    skip?: number;
+    take?: number;
     total: number;
-    skip: number;
-    take: number;
+    page: number;
+    pageSize: number;
+    hasNext: boolean;
   };
 }
 
@@ -233,16 +284,17 @@ export class SharesService {
     if (!share) {
       // Issue #945: log failed resolution attempts — repeated misses from a
       // single IP are a signal of share-token enumeration.
-      this.logger.warn(`Failed share resolution: token not found ip=${ip ?? "unknown"}`);
+      const reason = isMalformedShareToken(token) ? "malformed" : "not_found";
+      this.logger.warn(recordShareResolveFailure(reason, token, ip));
       throw new NotFoundException("Share link not found");
     }
 
     if (share.revokedAt) {
-      this.logger.warn(`Failed share resolution: token revoked ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("revoked", token, ip));
       throw new ForbiddenException("Share link has been revoked");
     }
     if (share.expiresAt && share.expiresAt < new Date()) {
-      this.logger.warn(`Failed share resolution: token expired ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("expired", token, ip));
       throw new GoneException("Share link has expired");
     }
 
@@ -325,8 +377,10 @@ export class SharesService {
       throw new ForbiddenException("You do not own this workspace");
     }
 
-    const skip = query.skip ?? 0;
-    const take = query.take ?? 20;
+    assertShareListBounds(query);
+    const { page, pageSize, skip, take } = normalizePagination(query, {
+      pageSize: SHARE_LIST_DEFAULT_PAGE_SIZE,
+    });
     const sortBy = query.sortBy ?? "createdAt";
     const sortOrder = query.sortOrder ?? "desc";
 
@@ -344,7 +398,7 @@ export class SharesService {
     const [data, total] = await Promise.all([
       this.repository.findMany({
         where,
-        orderBy: { [sortBy]: sortOrder },
+        orderBy,
         select,
         skip,
         take,
@@ -369,7 +423,9 @@ export class SharesService {
       lastAccessedAt: lastAccessedByShareId.get(s.id) ?? null,
     }));
 
-    return { data: dataWithLastAccessed, pagination: { total, skip, take } };
+    // #1556: also report the effective offset window alongside page/pageSize.
+    const envelope = toPaginatedEnvelope(dataWithLastAccessed, total, page, pageSize);
+    return { ...envelope, meta: { ...envelope.meta, skip, take } };
   }
 
   @MapDbErrors()
@@ -465,6 +521,28 @@ export class SharesService {
   @MapDbErrors()
   async cleanup(): Promise<{ deleted: number }> {
     const deleted = await this.repository.deleteExpiredAndRevoked();
+    return { deleted };
+  }
+
+  /** #1558: owner-scoped purge of one workspace's expired and revoked shares. */
+  @MapDbErrors()
+  async cleanupForWorkspace(workspaceId: string, ownerKey: string): Promise<{ deleted: number }> {
+    const workspace = await this.workspacesRepository.findUnique({
+      where: { id: workspaceId },
+    });
+    if (!workspace) throw new NotFoundException("Workspace not found");
+    if (workspace.ownerKey !== ownerKey) {
+      throw new ForbiddenException("You do not own this workspace");
+    }
+
+    const deleted = await this.repository.deleteExpiredAndRevokedForWorkspace(workspaceId);
+    void this.audit.log({
+      actor: ownerKey,
+      action: "share.workspace_cleanup",
+      resourceType: "workspace",
+      resourceId: workspaceId,
+      summary: `Removed ${deleted} expired or revoked shares`,
+    });
     return { deleted };
   }
 

@@ -168,6 +168,10 @@ Changing `schema.prisma`? Follow the
 [Prisma migration authoring guide](./docs/prisma-migration-authoring-guide.md)
 for naming conventions, data preservation, testing and rollback.
 
+## Adding UI Pages
+
+See [Adding a new UI page](./docs/contributing/adding-ui-pages.md).
+
 ## CI Gates
 
 Every pull request must pass the **Required Checks** gate before it can be merged. This gate depends on the **DevOps** job, which runs two mandatory checks:
