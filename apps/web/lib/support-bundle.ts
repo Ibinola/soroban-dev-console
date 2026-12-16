@@ -103,6 +103,12 @@ export function generateSupportBundle(
   };
 }
 
+export function getSupportBundleFilename(generatedAt: string, appName = "soroban-dev-console"): string {
+  const safeTs = generatedAt.replace(/[^0-9TZ-]/g, "-").replace(/:/g, "-").slice(0, 19);
+  const safeName = appName.replace(/[^a-zA-Z0-9-_]/g, "-");
+  return `${safeName}-support-bundle-${safeTs}.json`;
+}
+
 export function downloadSupportBundle(bundle: SupportBundle): void {
   const blob = new Blob([JSON.stringify(bundle, null, 2)], {
     type: "application/json",
@@ -110,7 +116,7 @@ export function downloadSupportBundle(bundle: SupportBundle): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `support-bundle-${bundle.generatedAt.slice(0, 19).replace(/:/g, "-")}.json`;
+  a.download = getSupportBundleFilename(bundle.generatedAt);
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
