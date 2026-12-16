@@ -90,6 +90,24 @@ export function resolveAuditExportFilters(
   };
 }
 
+/** #1559: longest export filename, extension included. */
+export const MAX_EXPORT_FILENAME_LENGTH = 100;
+
+/**
+ * #1559: keep only characters that are safe in a Content-Disposition filename,
+ * drop leading dots and cap the length while keeping the extension.
+ */
+export function sanitizeExportFilename(name: string): string {
+  const cleaned = name
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[.-]+/, "");
+  const dot = cleaned.lastIndexOf(".");
+  const stem = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+  const ext = dot > 0 ? cleaned.slice(dot, dot + 10) : "";
+  return `${stem.slice(0, MAX_EXPORT_FILENAME_LENGTH - ext.length) || "audit-log"}${ext}`;
+}
+
 // ---------------------------------------------------------------------------
 // Export manifest (#1378)
 // ---------------------------------------------------------------------------

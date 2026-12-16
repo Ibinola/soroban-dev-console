@@ -55,4 +55,15 @@ export class SharesRepository {
     });
     return result.count;
   }
+
+  /** #1558: as above, limited to a single workspace. */
+  async deleteExpiredAndRevokedForWorkspace(workspaceId: string): Promise<number> {
+    const result = await this.prisma.shareLink.deleteMany({
+      where: {
+        workspaceId,
+        OR: [{ revokedAt: { not: null } }, { expiresAt: { lt: new Date() } }],
+      },
+    });
+    return result.count;
+  }
 }

@@ -115,6 +115,22 @@ export class ListSharesDto {
   sortOrder?: "asc" | "desc";
 }
 
+export const SHARE_SORT_FIELDS = ["createdAt", "expiresAt"] as const;
+export const SHARE_SORT_ORDERS = ["asc", "desc"] as const;
+
+/** #1557: reject unsupported sort input; omitted values fall back to newest first. */
+export function resolveShareSort(sortBy?: string, sortOrder?: string) {
+  const field = sortBy ?? "createdAt";
+  const order = sortOrder ?? "desc";
+  if (!(SHARE_SORT_FIELDS as readonly string[]).includes(field)) {
+    throw new BadRequestException(`sortBy must be one of: ${SHARE_SORT_FIELDS.join(", ")}`);
+  }
+  if (!(SHARE_SORT_ORDERS as readonly string[]).includes(order)) {
+    throw new BadRequestException(`sortOrder must be one of: ${SHARE_SORT_ORDERS.join(", ")}`);
+  }
+  return { [field]: order };
+}
+
 export class ForkShareDto {
   @IsOptional()
   @IsString()
@@ -344,8 +360,7 @@ export class SharesService {
     }
 
     const { page, pageSize, skip, take } = normalizePagination(query);
-    const sortBy = query.sortBy ?? "createdAt";
-    const sortOrder = query.sortOrder ?? "desc";
+    const orderBy = resolveShareSort(query.sortBy, query.sortOrder);
 
     const where = { workspaceId };
     const select = {
@@ -361,7 +376,7 @@ export class SharesService {
     const [data, total] = await Promise.all([
       this.repository.findMany({
         where,
-        orderBy: { [sortBy]: sortOrder },
+        orderBy,
         select,
         skip,
         take,
@@ -482,6 +497,28 @@ export class SharesService {
   @MapDbErrors()
   async cleanup(): Promise<{ deleted: number }> {
     const deleted = await this.repository.deleteExpiredAndRevoked();
+    return { deleted };
+  }
+
+  /** #1558: owner-scoped purge of one workspace's expired and revoked shares. */
+  @MapDbErrors()
+  async cleanupForWorkspace(workspaceId: string, ownerKey: string): Promise<{ deleted: number }> {
+    const workspace = await this.workspacesRepository.findUnique({
+      where: { id: workspaceId },
+    });
+    if (!workspace) throw new NotFoundException("Workspace not found");
+    if (workspace.ownerKey !== ownerKey) {
+      throw new ForbiddenException("You do not own this workspace");
+    }
+
+    const deleted = await this.repository.deleteExpiredAndRevokedForWorkspace(workspaceId);
+    void this.audit.log({
+      actor: ownerKey,
+      action: "share.workspace_cleanup",
+      resourceType: "workspace",
+      resourceId: workspaceId,
+      summary: `Removed ${deleted} expired or revoked shares`,
+    });
     return { deleted };
   }
 

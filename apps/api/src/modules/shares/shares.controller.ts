@@ -67,6 +67,15 @@ export class SharesController {
     );
   }
 
+  /** DELETE /shares/workspace/:workspaceId/cleanup — owner-scoped purge (#1558) */
+  @ApiOperation({ summary: "Cleanup for workspace" })
+  @Delete("workspace/:workspaceId/cleanup")
+  @HttpCode(200)
+  @UseGuards(OwnerKeyGuard)
+  cleanupForWorkspace(@Param("workspaceId") workspaceId: string, @Req() req: Request) {
+    return this.sharesService.cleanupForWorkspace(workspaceId, (req as OwnerKeyRequest).ownerKey);
+  }
+
   /** GET /shares/:token/stats — view count and recent access logs (owner only) */
   @ApiOperation({ summary: "Stats" })
   @Get(":token/stats")

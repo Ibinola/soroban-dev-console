@@ -69,6 +69,8 @@ export function buildWorkspaceExportSnapshot(
   };
 }
 
+import { assertExportWithinLimit } from "./export-size.js";
+
 @Injectable()
 export class WorkspacesService {
   constructor(
@@ -460,6 +462,7 @@ export class WorkspacesService {
     }
 
     const snapshot = buildWorkspaceExportSnapshot(workspace);
+    assertExportWithinLimit(snapshot);
 
     // Export is a read-only operation; still route through the same side-effects boundary.
     await this.runMutationWithSideEffects(
@@ -535,6 +538,9 @@ export class WorkspacesService {
       metadata: a.metadata,
       createdAt: a.createdAt,
     }));
+
+    // #1560: the zip carries the nested records, so guard their uncompressed size.
+    assertExportWithinLimit({ snapshot, contracts, interactions, artifacts });
 
     this.events.emit(WORKSPACE_EXPORTED, { workspaceId: id, ownerKey });
     void this.audit.log({

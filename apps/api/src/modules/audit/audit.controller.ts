@@ -16,7 +16,7 @@ import { AuditService } from "../../lib/audit.service.js";
 import { PruneAuditLogsDto } from "./prune-audit-logs.dto.js";
 import { ListAuditDto } from "./audit.dto.js";
 import { OwnerKeyGuard } from "../../auth/owner-key.guard.js";
-import { resolveAuditExportFilters } from "./audit-export.js";
+import { resolveAuditExportFilters, sanitizeExportFilename } from "./audit-export.js";
 import { AdminKeyGuard } from "../../common/guards/admin-key.guard.js";
 import { BadRequestException, Put } from "@nestjs/common";
 
@@ -45,7 +45,7 @@ export class AuditController {
     response.setHeader("Content-Type", "application/json");
     response.setHeader(
       "Content-Disposition",
-      `attachment; filename="${filename}"`,
+      `attachment; filename="${sanitizeExportFilename(filename)}"`,
     );
     return payload;
   }
@@ -77,7 +77,7 @@ export class AuditController {
     response.setHeader("Content-Type", "text/csv; charset=utf-8");
     response.setHeader(
       "Content-Disposition",
-      `attachment; filename="${filename}"`,
+      `attachment; filename="${sanitizeExportFilename(filename)}"`,
     );
     return csv;
   }
@@ -120,7 +120,7 @@ export class AuditController {
       this.parseSnapshot(snapshotAt),
     );
     response.setHeader("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json");
-    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Disposition", `attachment; filename="${sanitizeExportFilename(filename)}"`);
     response.setHeader("X-Audit-Export-SHA256", manifest.sha256);
     response.setHeader("X-Audit-Export-Rows", String(manifest.rowCount));
     return body;
