@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Loader2,
   Clock,
+  AlertTriangle,
 } from "lucide-react";
 import {
   Card,
@@ -34,6 +35,12 @@ import { Button } from "@devconsole/ui";
 import { Switch } from "@devconsole/ui";
 import { Label } from "@devconsole/ui";
 import { toast } from "sonner";
+import { explainSorobanError } from "@devconsole/soroban-utils";
+import {
+  formatRelativeTimestamp,
+  formatUtcTimestamp,
+  getLedgerExplorerUrl,
+} from "@/lib/tx-detail-format";
 
 import { DEFAULT_LOCAL_HORIZON_URL } from "@devconsole/api-contracts";
 
@@ -43,6 +50,19 @@ const HORIZON_URL: Record<string, string> = {
   futurenet: "https://horizon-futurenet.stellar.org",
   local: DEFAULT_LOCAL_HORIZON_URL,
 };
+
+/** #1578: a transaction hash is exactly 64 hex characters. */
+const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
+
+/** Best-effort result code name from an RPC getTransaction response. */
+function extractFailureCode(response: unknown): string | null {
+  try {
+    const name = (response as any)?.resultXdr?.result?.()?.switch?.()?.name;
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
 
 function stringifyScVal(value: unknown): string {
   if (typeof value === "string") return value;
@@ -142,14 +162,19 @@ export default function TxDetailPage() {
   const [diagnosticLogs, setDiagnosticLogs] = useState<DecodedDiagnosticLog[]>([]);
   const [hideDebugLogs, setHideDebugLogs] = useState(false);
 
+  const [failureCode, setFailureCode] = useState<string | null>(null);
+  const failureExplanation = failureCode ? explainSorobanError(failureCode) : null;
+
   const horizonUrl = HORIZON_URL[currentNetwork] ?? HORIZON_URL.testnet;
+  const isValidHash = TX_HASH_PATTERN.test(hash ?? "");
 
   useEffect(() => {
-    if (!hash) return;
+    if (!hash || !isValidHash) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
     setDiagnosticLogs([]);
+    setFailureCode(null);
 
     const networkConfig = getActiveNetworkConfig();
     const rpcUrl = networkConfig?.rpcUrl;
@@ -161,7 +186,7 @@ export default function TxDetailPage() {
         ? server.getTransaction(hash).catch(() => null)
         : Promise.resolve(null),
     ])
-      .then(([result, rpcTx]) => {
+      .then(async ([result, rpcTx]) => {
         if (result) {
           setTx(result);
         } else {
@@ -171,17 +196,7 @@ export default function TxDetailPage() {
         setTx(result);
 
         if (!result.successful) {
-          let code: string | null = null;
-          if (rpcUrl) {
-            try {
-              const server = new SorobanRpc.Server(rpcUrl);
-              const rpcTx = await server.getTransaction(hash);
-              code = extractFailureCode(rpcTx);
-            } catch {
-              // ignore best-effort RPC lookup
-            }
-          }
-          if (!code) code = "Transaction failed";
+          const code = extractFailureCode(rpcTx) ?? "Transaction failed";
           if (!cancelled) setFailureCode(code);
         }
         if (rpcTx) {
@@ -191,7 +206,11 @@ export default function TxDetailPage() {
       })
       .catch((e) => setError(e?.message ?? "Failed to load transaction."))
       .finally(() => setLoading(false));
-  }, [hash, horizonUrl, currentNetwork, getActiveNetworkConfig]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hash, isValidHash, horizonUrl, currentNetwork, getActiveNetworkConfig]);
 
   const visibleDiagnosticLogs = useMemo(
     () => (hideDebugLogs ? diagnosticLogs.filter((l) => l.severity !== "DEBUG") : diagnosticLogs),
@@ -215,6 +234,21 @@ export default function TxDetailPage() {
     navigator.clipboard.writeText(hash);
     toast.success("Hash copied");
   };
+
+  if (!isValidHash) {
+    return (
+      <div className="container mx-auto p-6">
+        <Button variant="ghost" size="sm" asChild className="mb-4">
+          <Link href="/">
+            <ArrowLeft className="mr-2 h-4 w-4" /> Back
+          </Link>
+        </Button>
+        <p role="alert" className="text-sm text-destructive">
+          Invalid transaction hash. A hash is 64 hexadecimal characters.
+        </p>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

@@ -48,7 +48,18 @@ import { FixtureFallbackIndicator } from "@/components/fixture-fallback-indicato
 import { useTranslations } from "@/i18n/locale-provider";
 import { LanguageSelector } from "@/components/language-selector";
 import { StorageUsageCard } from "@/components/storage-usage-card";
-import { EmptyState } from "@/components/empty-state";
+interface ProfileFormState {
+  name: string;
+  rpcUrl: string;
+  passphrase: string;
+  horizonUrl: string;
+}
+
+const emptyForm: ProfileFormState = { name: "", rpcUrl: "", passphrase: "", horizonUrl: "" };
+
+const normalizeName = (value: string) => value.trim().toLowerCase();
+const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, "");
+
 // Issue #747: SSR-safe theme button group
 function ThemeSelector() {
   const t = useTranslations();
@@ -162,6 +173,21 @@ export default function SettingsPage() {
   const handleSave = () => {
     if (!formData.name || !formData.rpcUrl || !formData.passphrase) {
       toast.error(t("settings.toasts.fillAll"));
+      return;
+    }
+
+    // #1566: reject duplicates. When editing, only a changed value is checked, so
+    // a duplicated profile can still be saved while it shares its source's URL.
+    const current = profiles.find((p) => p.id === editingId);
+    const others = profiles.filter((p) => p.id !== editingId);
+    const name = normalizeName(formData.name);
+    if (name !== normalizeName(current?.name ?? "") && others.some((p) => normalizeName(p.name) === name)) {
+      toast.error("A network with this name already exists");
+      return;
+    }
+    const url = normalizeUrl(formData.rpcUrl);
+    if (url !== normalizeUrl(current?.rpcUrl ?? "") && others.some((p) => normalizeUrl(p.rpcUrl) === url)) {
+      toast.error("A network with this RPC URL already exists");
       return;
     }
 
