@@ -19,6 +19,7 @@ import {
 } from "../../lib/domain-events.js";
 import { AuditService } from "../../lib/audit.service.js";
 import { randomBytes } from "crypto";
+import { isMalformedShareToken, recordShareResolveFailure } from "./share-resolve-metrics.js";
 import { getCorrelationId } from "../../lib/request-context.js";
 function sortJsonKeys(obj: any): any {
   if (obj === null || typeof obj !== 'object') {
@@ -251,16 +252,17 @@ export class SharesService {
     if (!share) {
       // Issue #945: log failed resolution attempts — repeated misses from a
       // single IP are a signal of share-token enumeration.
-      this.logger.warn(`Failed share resolution: token not found ip=${ip ?? "unknown"}`);
+      const reason = isMalformedShareToken(token) ? "malformed" : "not_found";
+      this.logger.warn(recordShareResolveFailure(reason, token, ip));
       throw new NotFoundException("Share link not found");
     }
 
     if (share.revokedAt) {
-      this.logger.warn(`Failed share resolution: token revoked ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("revoked", token, ip));
       throw new ForbiddenException("Share link has been revoked");
     }
     if (share.expiresAt && share.expiresAt < new Date()) {
-      this.logger.warn(`Failed share resolution: token expired ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("expired", token, ip));
       throw new GoneException("Share link has expired");
     }
 
