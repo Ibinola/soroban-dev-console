@@ -11,6 +11,7 @@ import {
   Box,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   Info,
   RefreshCw,
@@ -27,7 +28,14 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@devconsole/ui";
 import { Badge } from "@devconsole/ui";
 import { Button } from "@devconsole/ui";
-import { ScrollArea } from "@devconsole/ui";
+import { toast } from "sonner";
+
+const STATUS_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "successful", label: "Successful" },
+  { value: "failed", label: "Failed" },
+] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number]["value"];
 
 const POLL_INTERVAL_MS = 10_000;
 const MAX_ITEMS = 20;
@@ -49,6 +57,8 @@ export function TransactionFeed() {
   const [feedState, setFeedState] = useState<FeedState>("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
   const seenIds = useRef(new Set<string>());
   const cursorRef = useRef<string | undefined>(undefined);
@@ -148,6 +158,19 @@ export function TransactionFeed() {
     };
   }, []);
 
+  const matches = (tx: NormalizedTx, filter: StatusFilter) =>
+    filter === "all" || tx.successful === (filter === "successful");
+  const visibleTxs = txs.filter((tx) => matches(tx, statusFilter));
+
+  const handleCopyHash = async (hash: string) => {
+    try {
+      await navigator.clipboard.writeText(hash);
+      toast.success("Transaction hash copied");
+    } catch {
+      toast.error("Could not copy transaction hash");
+    }
+  };
+
   const handleRefresh = () => {
     reset();
     if (isConnected && address) {
@@ -203,10 +226,29 @@ export function TransactionFeed() {
             </Button>
           </div>
         </div>
+        {txs.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-2" role="group" aria-label="Filter by status">
+            {STATUS_FILTERS.map(({ value, label }) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={statusFilter === value ? "default" : "outline"}
+                className="h-7 rounded-full text-xs"
+                aria-pressed={statusFilter === value}
+                onClick={() => setStatusFilter(value)}
+              >
+                {label} ({txs.filter((tx) => matches(tx, value)).length})
+              </Button>
+            ))}
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="flex-1 overflow-hidden p-0">
-        <ScrollArea className="h-[400px]">
+        <div
+          className="max-h-[min(400px,60vh)] overflow-y-auto overscroll-contain"
+          data-testid="transaction-feed-scroll"
+        >
           <div className="flex flex-col divide-y" role="list" aria-label="Transaction feed">
             {feedState === "account-missing" && (
               <div className="flex flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" role="status" aria-live="polite">
@@ -247,7 +289,13 @@ export function TransactionFeed() {
               </Alert>
             )}
 
-            {txs.map((tx) => (
+            {txs.length > 0 && visibleTxs.length === 0 && (
+              <div className="p-8 text-center text-sm text-muted-foreground" role="status">
+                No {statusFilter} transactions in the feed.
+              </div>
+            )}
+
+            {visibleTxs.map((tx) => (
               <div
                 key={tx.id}
                 className="flex items-center gap-3 p-4 transition-colors hover:bg-muted/50 focus-within:bg-muted/50"
@@ -301,6 +349,16 @@ export function TransactionFeed() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="h-8 w-8 text-muted-foreground"
+                  onClick={() => handleCopyHash(tx.hash)}
+                  aria-label={`Copy hash for transaction ${tx.hash.slice(0, 6)}…${tx.hash.slice(-6)}`}
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="icon"
                   aria-label={`View details for transaction ${tx.hash.slice(0, 6)}…${tx.hash.slice(-6)}`}
                 >
                   <Link href={`/tx/${tx.hash}`}>
@@ -326,7 +384,7 @@ export function TransactionFeed() {
               </div>
             ))}
           </div>
-        </ScrollArea>
+        </div>
       </CardContent>
     </Card>
   );
