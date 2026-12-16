@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Horizon } from "@stellar/stellar-sdk";
 import {
   Wallet,
@@ -108,6 +108,7 @@ function DisconnectedState() {
           <h2 className="text-xl font-semibold">No Wallet Connected</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Connect your wallet to view balances, recent activity, and developer tools.
+            Account refresh is unavailable until a wallet is connected.
           </p>
         </div>
         <Alert className="max-w-md">
@@ -136,8 +137,12 @@ export default function AccountDashboard() {
   const [sequenceHistory, setSequenceHistory] = useState<SequenceSample[]>([]);
   const [sequenceUpdatedAt, setSequenceUpdatedAt] = useState<string | null>(null);
 
+  // #1577: bumped on every new request and on disconnect, so late replies are dropped.
+  const requestRef = useRef(0);
+
   const fetchAccountData = useCallback(async () => {
     if (!address) return;
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError("");
 
@@ -150,6 +155,8 @@ export default function AccountDashboard() {
         server.loadAccount(address),
         server.operations().forAccount(address).order("desc").limit(10).call(),
       ]);
+
+      if (requestId !== requestRef.current) return;
 
       setAccountData({
         accountId: account.id,
@@ -198,6 +205,7 @@ export default function AccountDashboard() {
         })),
       );
     } catch (err: any) {
+      if (requestId !== requestRef.current) return;
       const is404 =
         err.message?.includes("404") ||
         err.message?.includes("not found") ||
@@ -210,13 +218,23 @@ export default function AccountDashboard() {
       setAccountData(null);
       setRecentOps([]);
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, [address, getActiveNetworkConfig]);
 
   useEffect(() => {
-    if (isConnected && address) fetchAccountData();
-  }, [address, currentNetwork, fetchAccountData]);
+    if (isConnected && address) {
+      fetchAccountData();
+      return;
+    }
+    requestRef.current += 1;
+    setAccountData(null);
+    setRecentOps([]);
+    setSequenceHistory([]);
+    setSequenceUpdatedAt(null);
+    setError("");
+    setLoading(false);
+  }, [isConnected, address, currentNetwork, fetchAccountData]);
 
   if (!isConnected || !address) return <DisconnectedState />;
 
