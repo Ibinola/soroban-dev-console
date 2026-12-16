@@ -10,6 +10,7 @@ Find your problem by category, or search this page for the exact error text.
 - [Runtime](#runtime)
 - [Database](#database)
 - [Network](#network)
+- [Transaction history](#transaction-history)
 - [FAQ](#faq)
 
 Before you dig in, run these checks. They catch most configuration drift:
@@ -484,6 +485,44 @@ Wait for the number of seconds in `Retry-After`. In local development,
 restarting the API also clears the in-memory limiter.
 
 ---
+
+## Transaction history
+
+For the [transaction history page](../apps/web/app/tx/page.tsx) (`/tx`).
+
+**Check the network first.** History is read from the Horizon server of the
+network selected in the app:
+
+| Network | Horizon URL |
+| --- | --- |
+| Mainnet | `https://horizon.stellar.org` |
+| Testnet | `https://horizon-testnet.stellar.org` |
+| Futurenet | `https://horizon-futurenet.stellar.org` |
+| Local | `http://localhost:8000` |
+
+An account funded on one network does not exist on another.
+
+**"Failed to load transactions" after entering an address**
+
+- *Cause:* the address is not a valid account ID, or the account does not exist
+  on the selected network.
+- *Fix:* paste the full 56-character address starting with `G` (not a contract ID
+  starting with `C`, and never a secret key starting with `S`). For a new testnet
+  account, fund it with Friendbot.
+
+**"No transactions found for this account"**
+
+- *Cause:* the account exists but has no matching activity, or filters hide it.
+- *Fix:* click **Clear Filters** and confirm the network. The page loads only the
+  most recent 20 records.
+
+**Horizon or network errors (timeouts, 429, 5xx)**
+
+- Open the Horizon URL above in a browser. If it does not respond, wait and retry.
+- On 429, wait a minute before reloading.
+- On Local, start the sandbox and confirm port 8000 is reachable.
+- Check for a VPN, proxy or ad blocker blocking the request in the browser
+  network tab.
 
 ## FAQ
 
