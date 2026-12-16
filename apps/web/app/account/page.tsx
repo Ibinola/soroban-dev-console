@@ -487,11 +487,7 @@ export default function AccountDashboard() {
               </Table>
             </div>
           ) : (
-            <div className="py-8 text-center">
-              <p className="text-muted-foreground">
-                {accountData ? "No recent activity found." : "Connect and refresh to load activity."}
-              </p>
-            </div>
+            <p className="text-sm text-muted-foreground py-4 text-center">No recent activity. Fund your account or run a transaction to get started.</p>
           )}
         </CardContent>
       </Card>

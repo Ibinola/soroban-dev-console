@@ -110,7 +110,7 @@ export function downloadSupportBundle(bundle: SupportBundle): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `support-bundle-${bundle.generatedAt.slice(0, 19).replace(/:/g, "-")}.json`;
+  a.download = `soroban-dev-console-support-bundle-${bundle.generatedAt.slice(0, 10)}-${bundle.generatedAt.slice(11, 19).replace(/:/g, "-")}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
