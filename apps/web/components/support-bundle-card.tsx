@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@devconsole/ui";
-import { FileArchive, Download } from "lucide-react";
+import { FileArchive, Download, Copy } from "lucide-react";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { useSavedCallsStore } from "@/store/useSavedCallsStore";
 import {
@@ -34,6 +34,7 @@ export function SupportBundleCard() {
   const savedCalls = useSavedCallsStore((s) => s.savedCalls);
   const { currentNetwork, customNetworks } = useNetworkStore();
   const [preview, setPreview] = useState<SupportBundle | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const resolveNetwork = (): NetworkConfig =>
     DEFAULT_NETWORKS[currentNetwork] ??
@@ -79,6 +80,10 @@ export function SupportBundleCard() {
               <Button onClick={() => downloadSupportBundle(preview)}>
                 <Download className="mr-2 h-4 w-4" />
                 Download Bundle
+              </Button>
+              <Button variant="outline" onClick={() => { navigator.clipboard.writeText(JSON.stringify(preview, null, 2)); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+                <Copy className="mr-2 h-4 w-4" />
+                {copied ? 'Copied!' : 'Copy JSON'}
               </Button>
               <Button variant="ghost" onClick={() => setPreview(null)}>
                 Cancel
