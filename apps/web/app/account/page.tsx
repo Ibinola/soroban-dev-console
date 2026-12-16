@@ -13,7 +13,10 @@ import {
   ArrowUpRight,
   Zap,
   WifiOff,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@devconsole/ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@devconsole/ui";
@@ -220,6 +223,20 @@ export default function AccountDashboard() {
 
   if (!isConnected || !address) return <DisconnectedState />;
 
+  const accountExplorerUrl =
+    currentNetwork === "mainnet" || currentNetwork === "testnet"
+      ? `https://stellar.expert/explorer/${currentNetwork === "mainnet" ? "public" : "testnet"}/account/${address}`
+      : null;
+
+  const copyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      toast.success("Address copied");
+    } catch {
+      toast.error("Could not copy address");
+    }
+  };
+
   const xlmBalance = accountData?.balances.find((b) => b.asset_type === "native");
   const trustlines = accountData?.balances.filter((b) => b.asset_type !== "native") ?? [];
 
@@ -239,6 +256,21 @@ export default function AccountDashboard() {
             Account Dashboard
           </h1>
           <p className="mt-1 font-mono text-sm text-muted-foreground">{address}</p>
+          <div className="mt-1 flex items-center gap-3">
+            <Button variant="ghost" size="sm" onClick={copyAddress} aria-label="Copy address">
+              <Copy className="mr-1 h-3 w-3" /> Copy address
+            </Button>
+            {accountExplorerUrl && (
+              <a
+                href={accountExplorerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 text-xs text-blue-500 hover:underline"
+              >
+                View account <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
           <Badge variant="outline" className="mt-2">
             {currentNetwork.toUpperCase()}
           </Badge>
