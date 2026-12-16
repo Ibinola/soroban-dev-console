@@ -99,9 +99,9 @@ jobs:
           fi
 
   web:
-    name: Web
+    name: Web Lint & Typecheck
     needs: changes
-    if: needs.changes.outputs.web == 'true' || github.event_name == 'push'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.packages == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
