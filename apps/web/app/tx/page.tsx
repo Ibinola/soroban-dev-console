@@ -17,6 +17,7 @@ import {
   ChevronRight,
   RefreshCw,
   Filter,
+  X,
 } from "lucide-react";
 import { Button } from "@devconsole/ui";
 import { Input } from "@devconsole/ui";
@@ -153,6 +154,9 @@ export default function TxHistoryPage() {
         <p className="text-muted-foreground">
           Browse, filter, and export transactions for any account on the {currentNetwork} network.
         </p>
+        <Badge variant="outline" className="mt-2 capitalize" data-testid="tx-history-network">
+          Network: {currentNetwork}
+        </Badge>
       </div>
 
       {/* Address + Fetch */}
@@ -240,7 +244,19 @@ export default function TxHistoryPage() {
 
                 {contracts.length > 0 && (
                   <div className="space-y-1">
-                    <Label className="text-xs">Contract (source match)</Label>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">Contract (source match)</Label>
+                      {contractFilter !== "all" && (
+                        <button
+                          type="button"
+                          onClick={() => { setContractFilter("all"); setPage(1); }}
+                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          aria-label="Clear contract filter"
+                        >
+                          <X className="h-3 w-3" /> Clear
+                        </button>
+                      )}
+                    </div>
                     <Select value={contractFilter} onValueChange={(v) => { setContractFilter(v); setPage(1); }}>
                       <SelectTrigger className="text-xs">
                         <SelectValue />

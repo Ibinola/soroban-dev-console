@@ -48,6 +48,7 @@ import { FixtureFallbackIndicator } from "@/components/fixture-fallback-indicato
 import { useTranslations } from "@/i18n/locale-provider";
 import { LanguageSelector } from "@/components/language-selector";
 import { StorageUsageCard } from "@/components/storage-usage-card";
+import { EmptyState } from "@/components/empty-state";
 // Issue #747: SSR-safe theme button group
 function ThemeSelector() {
   const t = useTranslations();
@@ -454,9 +455,7 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent>
               {profiles.length === 0 ? (
-                <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
-                  {t("settings.custom.empty")}
-                </div>
+                <EmptyState title={t("settings.custom.empty")} />
               ) : (
                 <div className="rounded-md border overflow-x-auto">
                   <Table>
