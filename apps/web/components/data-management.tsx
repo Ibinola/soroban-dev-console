@@ -57,6 +57,7 @@ import {
   type ImportSelection,
 } from "@/lib/pre-import-review";
 import { sharesApi } from "@/lib/api/workspaces";
+import { validateImportFile } from "@/lib/import-file-validation";
 import {
   scanAllStores,
   buildSalvageExport,
@@ -494,6 +495,13 @@ export function DataManagement() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const problem = validateImportFile(file);
+    if (problem) {
+      toast.error(problem);
+      e.target.value = "";
+      return;
+    }
+
     setImportFile(file);
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -502,7 +510,10 @@ export function DataManagement() {
         const parsed = JSON.parse(text);
         setImportRaw(parsed);
       } catch {
-        setImportRaw({ invalidJson: true });
+        toast.error("Could not parse file: it is not valid JSON.");
+        setImportFile(null);
+        e.target.value = "";
+        return;
       }
       setShowPreImportReview(true);
     };

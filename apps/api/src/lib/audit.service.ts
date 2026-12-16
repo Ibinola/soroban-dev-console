@@ -257,7 +257,7 @@ export class AuditService {
       `Pruned ${result.count} audit logs older than ${days} days`,
     );
 
-    return { pruned: result.count, olderThanDays: days };
+    return { pruned: result.count, deleted: result.count, olderThanDays: days };
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_2AM)

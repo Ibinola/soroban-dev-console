@@ -19,6 +19,7 @@ import {
 } from "../../lib/domain-events.js";
 import { AuditService } from "../../lib/audit.service.js";
 import { randomBytes } from "crypto";
+import { isMalformedShareToken, recordShareResolveFailure } from "./share-resolve-metrics.js";
 import { getCorrelationId } from "../../lib/request-context.js";
 function sortJsonKeys(obj: any): any {
   if (obj === null || typeof obj !== 'object') {
@@ -76,6 +77,20 @@ export class CreateShareDto {
   expiresInSeconds?: number;
 }
 
+/** #1581: share list page size when the caller sends none, and the largest allowed. */
+export const SHARE_LIST_DEFAULT_PAGE_SIZE = 20;
+export const SHARE_LIST_MAX_PAGE_SIZE = 100;
+
+/** #1581: 400 instead of silently clamping an oversized page. */
+export function assertShareListBounds(query: { pageSize?: number; take?: number }) {
+  for (const name of ["pageSize", "take"] as const) {
+    const value = query[name];
+    if (value !== undefined && Number(value) > SHARE_LIST_MAX_PAGE_SIZE) {
+      throw new BadRequestException(`${name} must not be greater than ${SHARE_LIST_MAX_PAGE_SIZE}`);
+    }
+  }
+}
+
 /** Pagination and filtering for share list */
 export class ListSharesDto {
   @IsOptional()
@@ -88,7 +103,7 @@ export class ListSharesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
   pageSize?: number;
 
   /** Legacy offset (backward compatibility). */
@@ -103,7 +118,7 @@ export class ListSharesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(SHARE_LIST_MAX_PAGE_SIZE)
   take?: number;
 
   @IsOptional()
@@ -146,6 +161,8 @@ const MAX_JSON_DEPTH = 10;
 export interface PaginatedResponse<T> {
   data: T[];
   meta: {
+    skip?: number;
+    take?: number;
     total: number;
     page: number;
     pageSize: number;
@@ -267,16 +284,17 @@ export class SharesService {
     if (!share) {
       // Issue #945: log failed resolution attempts — repeated misses from a
       // single IP are a signal of share-token enumeration.
-      this.logger.warn(`Failed share resolution: token not found ip=${ip ?? "unknown"}`);
+      const reason = isMalformedShareToken(token) ? "malformed" : "not_found";
+      this.logger.warn(recordShareResolveFailure(reason, token, ip));
       throw new NotFoundException("Share link not found");
     }
 
     if (share.revokedAt) {
-      this.logger.warn(`Failed share resolution: token revoked ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("revoked", token, ip));
       throw new ForbiddenException("Share link has been revoked");
     }
     if (share.expiresAt && share.expiresAt < new Date()) {
-      this.logger.warn(`Failed share resolution: token expired ip=${ip ?? "unknown"}`);
+      this.logger.warn(recordShareResolveFailure("expired", token, ip));
       throw new GoneException("Share link has expired");
     }
 
@@ -359,8 +377,12 @@ export class SharesService {
       throw new ForbiddenException("You do not own this workspace");
     }
 
-    const { page, pageSize, skip, take } = normalizePagination(query);
-    const orderBy = resolveShareSort(query.sortBy, query.sortOrder);
+    assertShareListBounds(query);
+    const { page, pageSize, skip, take } = normalizePagination(query, {
+      pageSize: SHARE_LIST_DEFAULT_PAGE_SIZE,
+    });
+    const sortBy = query.sortBy ?? "createdAt";
+    const sortOrder = query.sortOrder ?? "desc";
 
     const where = { workspaceId };
     const select = {
@@ -401,7 +423,9 @@ export class SharesService {
       lastAccessedAt: lastAccessedByShareId.get(s.id) ?? null,
     }));
 
-    return toPaginatedEnvelope(dataWithLastAccessed, total, page, pageSize);
+    // #1556: also report the effective offset window alongside page/pageSize.
+    const envelope = toPaginatedEnvelope(dataWithLastAccessed, total, page, pageSize);
+    return { ...envelope, meta: { ...envelope.meta, skip, take } };
   }
 
   @MapDbErrors()

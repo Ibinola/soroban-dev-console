@@ -145,6 +145,9 @@ soroban-dev-console/
   step-by-step walkthrough of the deploy wizard on testnet or a local sandbox.
 - [Share and fork workspaces](./docs/workspace-sharing-guide.md): create,
   manage and revoke read-only share links.
+- [Share link lifecycle](./docs/share-link-lifecycle.md): states, revocation and sanitization.
+- [API error format](./docs/api-error-format.md): envelopes, codes and request IDs.
+- [Local API testing](./docs/local-api-testing.md): curl examples.
 - [Troubleshooting](./docs/troubleshooting.md): fixes for common setup, build,
   database and network problems.
 

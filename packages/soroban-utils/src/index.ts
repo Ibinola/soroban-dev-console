@@ -16,3 +16,4 @@ export * from "./soroban-tx-builder";
 export * from "./scval-pretty";
 export * from "./scval";
 export * from "./spec-diff";
+export * from "./tx-hash";

@@ -31,6 +31,7 @@ import { useSavedCallsStore } from "@/store/useSavedCallsStore";
 import { useWorkspaceActivityStore } from "@/store/useWorkspaceActivityStore";
 import { WORKSPACE_TEMPLATES } from "@/lib/fixture-manifest";
 import { toast } from "sonner";
+import { WorkspaceUpdatedHint, mostRecentlyUpdatedId } from "./workspace-updated-hint";
 
 // ── FE-030: Recent workspace tracking ────────────────────────────────────────
 
@@ -85,6 +86,8 @@ export function WorkspaceSwitcher() {
 
   const activeWorkspaces = workspaces.filter((w) => !w.archived);
   const archivedWorkspaces = workspaces.filter((w) => Boolean(w.archived));
+
+  const latestId = mostRecentlyUpdatedId(activeWorkspaces);
 
   // FE-030: Recent workspaces (only active ones)
   const recentIds = loadRecentWorkspaceIds();
@@ -290,6 +293,7 @@ export function WorkspaceSwitcher() {
                     <span className="ml-auto text-xs text-muted-foreground">
                       {w.selectedNetwork}
                     </span>
+                    <WorkspaceUpdatedHint updatedAt={w.updatedAt} isLatest={w.id === latestId} />
                   </button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -335,6 +339,7 @@ export function WorkspaceSwitcher() {
                 <span className="ml-auto text-xs text-muted-foreground">
                   {w.selectedNetwork}
                 </span>
+                <WorkspaceUpdatedHint updatedAt={w.updatedAt} isLatest={w.id === latestId} />
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

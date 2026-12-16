@@ -20,6 +20,8 @@ import {
   ValidationOptions,
   ValidationArguments,
   IsBoolean,
+  IsNotEmpty,
+  ValidateIf,
 } from "class-validator";
 import { Type, Transform } from "class-transformer";
 
@@ -127,14 +129,18 @@ export class CreateWorkspaceDto {
 
 export class UpdateWorkspaceDto {
   @ApiPropertyOptional({ example: "My workspace" })
-  @IsOptional()
+  // #1582: trim first, so a whitespace-only name is rejected as empty.
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString()
+  @IsNotEmpty({ message: "name must not be empty or whitespace only" })
   @MaxLength(120)
   @NoHtmlTags()
   name?: string;
 
   @ApiPropertyOptional({ example: "Contracts for the token project" })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString()
   @MaxLength(500)
   @NoHtmlTags()

@@ -46,6 +46,8 @@ export function NetworkSwitcher() {
   const [customPassphrase, setCustomPassphrase] = useState("Test SDF Network ; September 2015");
   const [urlError, setUrlError] = useState<string | null>(null);
 
+  const [pendingId, setPendingId] = useState<string | null>(null);
+
   useEffect(() => {
     setIsMounted(true);
   }, []);
@@ -53,9 +55,14 @@ export function NetworkSwitcher() {
   const allNetworks = getAllNetworks();
   const activeNet = allNetworks.find((n) => n.id === currentNetwork) || allNetworks[0];
 
-  const handleSwitch = (id: string) => {
+  const applySwitch = (id: string) => {
     setNetwork(id);
     window.location.reload();
+  };
+
+  // #1567: switching reloads the page, so ask first.
+  const handleSwitch = (id: string) => {
+    if (id !== currentNetwork) setPendingId(id);
   };
 
   const handleUrlChange = (url: string) => {
@@ -79,7 +86,7 @@ export function NetworkSwitcher() {
     setCustomUrl(""); setCustomName(""); setUrlError(null);
     setCustomPassphrase("Test SDF Network ; September 2015");
     setShowCustomForm(false);
-    handleSwitch(newId);
+    applySwitch(newId);
   };
 
   const getNetworkColor = (id: string) => {
@@ -95,7 +102,33 @@ export function NetworkSwitcher() {
 
   if (!isMounted) return <Skeleton className="h-9 w-[140px] rounded-md" />;
 
+  const pendingName = allNetworks.find((net) => net.id === pendingId)?.name ?? pendingId;
+
   return (
+    <>
+    {pendingId && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="switch-network-title"
+          className="w-full max-w-sm space-y-3 rounded-md border bg-background p-4 shadow-lg"
+        >
+          <h2 id="switch-network-title" className="font-semibold">Switch network?</h2>
+          <p className="text-sm text-muted-foreground">
+            Switching to {pendingName} reloads the page. Unsaved input will be lost.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" autoFocus onClick={() => setPendingId(null)}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={() => applySwitch(pendingId)}>
+              Switch network
+            </Button>
+          </div>
+        </div>
+      </div>
+    )}
     <DropdownMenu onOpenChange={(open) => { if (!open) setShowCustomForm(false); }}>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" className="min-w-[140px] justify-between gap-2">
@@ -198,5 +231,6 @@ export function NetworkSwitcher() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </>
   );
 }
