@@ -63,3 +63,26 @@ export function deriveAddressesAcrossNetworks(
   }
   return out;
 }
+
+// ── Contract ID validation helpers (#1524) ────────────────────────────────────
+
+/**
+ * Returns true when `id` is a valid Soroban contract ID: a 56-character
+ * base-32 string starting with 'C' (Stellar contract address format).
+ * Safe to call with any unknown input — non-strings return false.
+ */
+export function isValidContractId(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  return /^C[A-Z2-7]{55}$/.test(id.trim());
+}
+
+/**
+ * Normalises and validates a contract ID. Returns the trimmed, uppercased ID
+ * when it passes {@link isValidContractId}, otherwise returns null.
+ * Useful at UI input boundaries and API ingestion points.
+ */
+export function normalizeContractId(id: unknown): string | null {
+  if (typeof id !== "string") return null;
+  const v = id.trim().toUpperCase();
+  return isValidContractId(v) ? v : null;
+}
