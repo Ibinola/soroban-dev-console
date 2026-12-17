@@ -73,7 +73,8 @@ export class CreateShareDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(60, { message: "expiresInSeconds must be at least 60 (1 minute)" })
+  @Max(31_536_000, { message: "expiresInSeconds must be at most 31536000 (1 year)" })
   expiresInSeconds?: number;
 }
 
@@ -154,6 +155,8 @@ export class ForkShareDto {
 
 // DEVOPS-002: Security constants for share validation
 const MAX_EXPIRY_YEARS = 1;
+/** #1507: shortest accepted share lifetime (seconds); longest is MAX_EXPIRY_YEARS. */
+const MIN_EXPIRY_SECONDS = 60;
 const MAX_SNAPSHOT_SIZE_BYTES = 500_000; // 500KB limit
 const MAX_JSON_DEPTH = 10;
 
@@ -546,6 +549,40 @@ export class SharesService {
     return { deleted };
   }
 
+  private async assertOwner(workspaceId: string, ownerKey: string) {
+    const workspace = await this.workspacesRepository.findUnique({ where: { id: workspaceId } });
+    if (!workspace) throw new NotFoundException("Workspace not found");
+    if (workspace.ownerKey !== ownerKey) throw new ForbiddenException("You do not own this workspace");
+  }
+
+  /** #1506: revoke every non-revoked share of a workspace; returns how many changed. */
+  @MapDbErrors()
+  async revokeAllForWorkspace(workspaceId: string, ownerKey: string): Promise<{ revoked: number }> {
+    await this.assertOwner(workspaceId, ownerKey);
+    const { count } = await this.prisma.shareLink.updateMany({
+      where: { workspaceId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    void this.audit.log({
+      actor: ownerKey,
+      action: "share.revoked_all",
+      resourceType: "workspace",
+      resourceId: workspaceId,
+      summary: `Revoked ${count} shares`,
+    });
+    return { revoked: count };
+  }
+
+  /** #1508: owner-only share metadata; unlike resolve it does not count a view. */
+  @MapDbErrors()
+  async metadata(token: string, ownerKey: string) {
+    const share = await this.repository.findUnique({ where: { token } });
+    if (!share) throw new NotFoundException("Share link not found");
+    await this.assertOwner(share.workspaceId, ownerKey);
+    const { snapshotJson: _snapshot, ...meta } = share as any;
+    return meta;
+  }
+
   /**
    * Accept a snapshot as either an object (legacy callers) or a JSON string
    * (the shared web contract). Rejects scalars/arrays with a clear error.
@@ -581,6 +618,11 @@ export class SharesService {
 
     if (expiresAt <= new Date()) {
       throw new BadRequestException("Share expiration date must be in the future");
+    }
+    if (expiresAt.getTime() - Date.now() < MIN_EXPIRY_SECONDS * 1000) {
+      throw new BadRequestException(
+        `Share expiration must be at least ${MIN_EXPIRY_SECONDS} seconds from now`,
+      );
     }
     if (expiresAt > maxExpiry) {
       throw new BadRequestException(
