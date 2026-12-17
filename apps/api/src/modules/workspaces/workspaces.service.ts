@@ -96,6 +96,11 @@ export class WorkspacesService {
       where.tags = { contains: `"${query.tag}"` };
     }
 
+    // #1496: SQLite LIKE (used by `contains`) is case-insensitive for ASCII.
+    if (query.name?.trim()) {
+      where.name = { contains: query.name.trim() };
+    }
+
     const select = {
       id: true,
       name: true,
