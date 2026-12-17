@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
 import { DomainEventBus } from "../../lib/domain-event-bus.js";
+import { getMethodPolicyStats } from "./rpc-method-policy.js";
 import {
   RPC_PROXIED,
   RPC_CACHE_HIT,
@@ -73,6 +74,8 @@ export class RpcMetricsService implements OnModuleInit {
       cacheMisses: this.cacheMisses,
       upstreamErrors: this.upstreamErrors,
       avgLatencyMs,
+      // #1515: allowed vs blocked JSON-RPC methods (new field, existing ones unchanged).
+      methodPolicy: getMethodPolicyStats(),
     };
   }
 }

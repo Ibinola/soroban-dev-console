@@ -16,7 +16,11 @@ import { AuditService } from "../../lib/audit.service.js";
 import { PruneAuditLogsDto } from "./prune-audit-logs.dto.js";
 import { ListAuditDto } from "./audit.dto.js";
 import { OwnerKeyGuard } from "../../auth/owner-key.guard.js";
-import { resolveAuditExportFilters, sanitizeExportFilename } from "./audit-export.js";
+import {
+  resolveAuditExportFilters,
+  resolveBoundedAuditExportFilters,
+  sanitizeExportFilename,
+} from "./audit-export.js";
 import { AdminKeyGuard } from "../../common/guards/admin-key.guard.js";
 import { BadRequestException, Put } from "@nestjs/common";
 
@@ -39,7 +43,7 @@ export class AuditController {
     }
 
     const { filename, payload } = await this.auditService.exportToJson(
-      resolveAuditExportFilters(query),
+      resolveBoundedAuditExportFilters(query),
     );
 
     response.setHeader("Content-Type", "application/json");
@@ -67,7 +71,7 @@ export class AuditController {
     query: ListAuditDto,
   ): Promise<string> {
     const { filename, csv } = await this.auditService.exportToCsv(
-      resolveAuditExportFilters(query),
+      resolveBoundedAuditExportFilters(query),
       query.columns
         ?.split(",")
         .map((column) => column.trim())
@@ -97,7 +101,7 @@ export class AuditController {
     const format = query.format?.toLowerCase() === "json" ? "json" : "csv";
     const { manifest } = await this.auditService.exportWithManifest(
       format,
-      resolveAuditExportFilters(query),
+      resolveBoundedAuditExportFilters(query),
       query.columns?.split(",").map((c) => c.trim()).filter(Boolean),
       this.parseSnapshot(snapshotAt),
     );
@@ -115,7 +119,7 @@ export class AuditController {
     const format = query.format?.toLowerCase() === "json" ? "json" : "csv";
     const { filename, body, manifest } = await this.auditService.exportWithManifest(
       format,
-      resolveAuditExportFilters(query),
+      resolveBoundedAuditExportFilters(query),
       query.columns?.split(",").map((c) => c.trim()).filter(Boolean),
       this.parseSnapshot(snapshotAt),
     );
