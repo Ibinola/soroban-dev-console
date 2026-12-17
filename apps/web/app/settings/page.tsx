@@ -58,7 +58,8 @@ interface ProfileFormState {
 const emptyForm: ProfileFormState = { name: "", rpcUrl: "", passphrase: "", horizonUrl: "" };
 
 const normalizeName = (value: string) => value.trim().toLowerCase();
-const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, "");
+// #1485: duplicate URL check ignores case and trailing slashes.
+const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, "").toLowerCase();
 
 // Issue #747: SSR-safe theme button group
 function ThemeSelector() {

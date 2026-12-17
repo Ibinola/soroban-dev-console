@@ -26,6 +26,7 @@ import {
 } from "@devconsole/ui";
 import { Badge } from "@devconsole/ui";
 import { Button } from "@devconsole/ui";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   Ban,
@@ -64,6 +65,7 @@ export default function SharedWorkspacePage() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
   const [state, setState] = useState<PageState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const { specs } = useAbiStore();
   const { wasms } = useWasmStore();
 
@@ -94,7 +96,23 @@ export default function SharedWorkspacePage() {
 
         setState({ status: "error", kind, message: msg });
       });
-  }, [token]);
+  }, [token, attempt]);
+
+  // #1487: re-run the share fetch without a full page reload.
+  const retry = () => {
+    setState({ status: "loading" });
+    setAttempt((n) => n + 1);
+  };
+
+  // #1486: copy the exact share URL being viewed.
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success("Share link copied");
+    } catch {
+      toast.error("Could not copy share link");
+    }
+  };
 
   if (state.status === "loading") {
     return (
@@ -116,7 +134,8 @@ export default function SharedWorkspacePage() {
             </CardTitle>
             <CardDescription>{state.message}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex gap-2">
+            <Button onClick={retry}>Retry</Button>
             <Button variant="outline" onClick={() => router.push("/")}>
               Go to Dashboard
             </Button>
@@ -156,7 +175,15 @@ export default function SharedWorkspacePage() {
           &nbsp;·&nbsp;Exported{" "}
           {new Date(payload.exportedAt).toLocaleDateString()}
           {link.label && <>&nbsp;·&nbsp;{link.label}</>}
+          {link.expiresAt && (
+            <span data-testid="share-expiry">
+              &nbsp;·&nbsp;Expires {new Date(link.expiresAt).toLocaleString()}
+            </span>
+          )}
         </p>
+        <Button size="sm" variant="outline" className="mt-2" onClick={copyLink}>
+          Copy link
+        </Button>
       </div>
 
       {/* Contracts */}
