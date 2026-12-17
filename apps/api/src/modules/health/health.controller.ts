@@ -1,4 +1,5 @@
-import { Controller, Get, Param } from "@nestjs/common";
+import { Controller, Get, Optional, Param, ServiceUnavailableException } from "@nestjs/common";
+import { PrismaService } from "../../lib/prisma.service.js";
 import { NetworkHealthService } from "./network-health.service.js";
 import { RpcMetricsService } from "../rpc/rpc-metrics.service.js";
 import { rpcCircuitBreakers, sanitizeCircuitSnapshots } from "../../lib/circuit-breaker.js";
@@ -13,6 +14,7 @@ export class HealthController {
     private readonly networkHealth: NetworkHealthService,
     private readonly rpcMetrics: RpcMetricsService,
     private readonly dbPoolMetrics: DbPoolMetricsService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   @ApiOperation({ summary: "Get health" })
@@ -65,5 +67,23 @@ export class HealthController {
   @Get("health/db-pool")
   getDbPoolMetrics() {
     return this.dbPoolMetrics.getMetrics();
+  }
+
+  /** #1517: readiness of the share store; 503 with a code when the DB read fails. */
+  @ApiOperation({ summary: "Share resolver readiness" })
+  @Get("health/shares")
+  async getSharesReadiness() {
+    const started = Date.now();
+    try {
+      if (!this.prisma) throw new Error("share store not configured");
+      await this.prisma.shareLink.findFirst({ select: { id: true } });
+      return { status: "ok", dependency: "share_store", latencyMs: Date.now() - started };
+    } catch {
+      throw new ServiceUnavailableException({
+        status: "degraded",
+        dependency: "share_store",
+        code: "SHARE_STORE_UNAVAILABLE",
+      });
+    }
   }
 }
