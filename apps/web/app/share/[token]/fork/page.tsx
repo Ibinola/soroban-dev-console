@@ -209,7 +209,12 @@ export default function ForkSharedWorkspacePage() {
       </div>
 
       <div className="flex gap-3">
-        <Button variant="outline" onClick={() => router.back()} disabled={isForking}>
+        <Button
+          variant="outline"
+          onClick={() => router.push(`/share/${token}`)}
+          disabled={isForking}
+          data-testid="fork-cancel"
+        >
           Cancel
         </Button>
         <Button onClick={handleFork} disabled={isForking || !forkName.trim()} className="gap-2">
