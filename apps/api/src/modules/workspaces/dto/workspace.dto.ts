@@ -276,12 +276,14 @@ export class ListWorkspacesDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsIn(["updatedAt", "createdAt", "name"])
+  @IsIn(["updatedAt", "createdAt", "name"], {
+    message: "sortBy must be one of: updatedAt, createdAt, name",
+  })
   sortBy?: "updatedAt" | "createdAt" | "name";
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsIn(["asc", "desc"])
+  @IsIn(["asc", "desc"], { message: "sortOrder must be one of: asc, desc" })
   sortOrder?: "asc" | "desc";
 
   @ApiPropertyOptional({ example: "testnet" })
@@ -305,6 +307,13 @@ export class ListWorkspacesDto {
   @Transform(({ value }) => value === "true" || value === true)
   @IsBoolean()
   includeArchived?: boolean;
+
+  /** true = archived only, false = active only. Omitted keeps the default. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ value }) => (value === "true" ? true : value === "false" ? false : value))
+  @IsBoolean()
+  archived?: boolean;
 }
 
 /** Paginated list response envelope */

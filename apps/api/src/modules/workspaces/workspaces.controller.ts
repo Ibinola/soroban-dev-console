@@ -296,4 +296,18 @@ export class WorkspacesController {
       (req as OwnerKeyRequest).ownerKey,
     );
   }
+
+  @ApiOperation({ summary: "List saved contracts (paginated)" })
+  @Get(":id/contracts")
+  listContracts(@Param("id") id: string, @Query() query: ListWorkspacesDto, @Req() req: Request) {
+    const ownerKey = (req as OwnerKeyRequest).ownerKey;
+    return this.workspacesService.listRelation(id, ownerKey, "savedContracts", query);
+  }
+
+  @ApiOperation({ summary: "List saved interactions (paginated)" })
+  @Get(":id/interactions")
+  listInteractions(@Param("id") id: string, @Query() query: ListWorkspacesDto, @Req() req: Request) {
+    const ownerKey = (req as OwnerKeyRequest).ownerKey;
+    return this.workspacesService.listRelation(id, ownerKey, "savedInteractions", query);
+  }
 }

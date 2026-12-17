@@ -88,7 +88,11 @@ export class WorkspacesService {
     const where: any = {
       ownerKey,
       ...(query.network ? { selectedNetwork: query.network } : {}),
-      ...(query.includeArchived ? {} : { archived: false }),
+      ...(query.archived !== undefined
+        ? { archived: query.archived }
+        : query.includeArchived
+          ? {}
+          : { archived: false }),
     };
 
     if (query.tag) {
@@ -683,5 +687,26 @@ export class WorkspacesService {
       removed,
       identical: Object.keys(changed).length === 0 && Object.keys(added).length === 0 && Object.keys(removed).length === 0,
     };
+  }
+
+  /** GET /workspaces/:id/contracts and /interactions: owner-only, ordered by createdAt then id. */
+  @MapDbErrors()
+  async listRelation(
+    id: string,
+    ownerKey: string,
+    relation: "savedContracts" | "savedInteractions",
+    query: { page?: number; pageSize?: number; skip?: number; take?: number } = {},
+  ): Promise<PaginatedResponse<any>> {
+    const { page, pageSize, skip, take } = normalizePagination(query);
+    const workspace: any = await this.repository.findFirst({
+      where: { id, ownerKey },
+      select: {
+        id: true,
+        _count: { select: { [relation]: true } },
+        [relation]: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], skip, take },
+      } as any,
+    });
+    if (!workspace) throw new NotFoundException("Workspace not found");
+    return toPaginatedEnvelope(workspace[relation], workspace._count[relation], page, pageSize);
   }
 }
