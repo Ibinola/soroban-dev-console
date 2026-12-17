@@ -14,7 +14,7 @@ import {
   Box,
   BookOpen,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useNetworkStore } from "@/store/useNetworkStore";
@@ -71,6 +71,9 @@ export function CommandPalette() {
   const [recentIds, setRecentIds] = useState<string[]>([]);
 
   const router = useRouter();
+  const pathname = usePathname();
+  // #1491: contract ID from /contract/:id or /contracts/:id routes.
+  const routeContractId = pathname?.match(/^\/contracts?\/([^/?#]+)/)?.[1];
   const {
     workspaces,
     setActiveWorkspace,
@@ -259,6 +262,22 @@ export function CommandPalette() {
       },
     );
 
+    if (routeContractId) {
+      const contractId = decodeURIComponent(routeContractId);
+      items.push({
+        id: "action:copy-contract-id",
+        kind: "nav",
+        label: "Copy current contract ID",
+        sublabel: contractId,
+        onSelect: () => {
+          navigator.clipboard
+            .writeText(contractId)
+            .then(() => toast.success("Contract ID copied"))
+            .catch(() => toast.error("Could not copy contract ID"));
+        },
+      });
+    }
+
     return items;
   }, [
     workspaces,
@@ -271,6 +290,7 @@ export function CommandPalette() {
     bookmarkContract,
     getContractBookmarks,
     toggleBookmarkFavorite,
+    routeContractId,
   ]);
 
   // Filter by search query
@@ -374,6 +394,16 @@ export function CommandPalette() {
                       )}
                     </Command.Item>
                   ))}
+                  <Command.Item
+                    value="clear-recent"
+                    onSelect={() => {
+                      localStorage.removeItem(RECENT_KEY);
+                      setRecentIds([]);
+                    }}
+                    className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground aria-selected:bg-accent"
+                  >
+                    Clear recent
+                  </Command.Item>
                 </Command.Group>
               )}
 

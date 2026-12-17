@@ -112,6 +112,7 @@ export function NetworkSwitcher() {
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="switch-network-title"
+          onKeyDown={(e) => { if (e.key === "Escape") setPendingId(null); }}
           className="w-full max-w-sm space-y-3 rounded-md border bg-background p-4 shadow-lg"
         >
           <h2 id="switch-network-title" className="font-semibold">Switch network?</h2>
