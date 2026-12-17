@@ -107,6 +107,7 @@ export class WorkspacesService {
       description: true,
       selectedNetwork: true,
       archived: true,
+      archivedAt: true,
       revision: true,
       tags: true,
       createdAt: true,
@@ -128,14 +129,24 @@ export class WorkspacesService {
   }
 
   @MapDbErrors()
-  async get(id: string, ownerKey: string) {
+  async get(id: string, ownerKey: string, include?: string) {
+    // #1503: optional comma-separated allowlist; omitted keeps every relation.
+    const allowed = ["contracts", "interactions", "artifacts", "shares"];
+    const keys = include?.split(",").map((k) => k.trim()).filter(Boolean);
+    const unknown = (keys ?? []).filter((k) => !allowed.includes(k));
+    if (unknown.length > 0) {
+      throw new BadRequestException(
+        `Unknown include key(s): ${unknown.join(", ")}. Allowed: ${allowed.join(", ")}`,
+      );
+    }
+    const want = (k: string) => !keys || keys.length === 0 || keys.includes(k);
     const workspace = await this.repository.findFirst({
       where: { id, ownerKey },
       include: {
-        savedContracts: true,
-        savedInteractions: true,
-        artifacts: true,
-        shares: {
+        savedContracts: want("contracts"),
+        savedInteractions: want("interactions"),
+        artifacts: want("artifacts"),
+        shares: want("shares") && {
           select: {
             id: true,
             token: true,
@@ -153,6 +164,24 @@ export class WorkspacesService {
     }
 
     return workspace;
+  }
+
+  /** #1501: clone a workspace with its saved contracts and interactions for the same owner. */
+  @MapDbErrors()
+  async duplicate(id: string, ownerKey: string, name?: string) {
+    const source: any = await this.get(id, ownerKey);
+    const strip = ({ id: _id, workspaceId: _ws, createdAt: _at, ...rest }: any) => rest;
+    return this.repository.create({
+      data: {
+        ownerKey,
+        name: name?.trim() || `${source.name} (Copy)`,
+        description: source.description,
+        selectedNetwork: source.selectedNetwork,
+        tags: source.tags ?? undefined,
+        savedContracts: { create: source.savedContracts.map(strip) },
+        savedInteractions: { create: source.savedInteractions.map(strip) },
+      },
+    });
   }
 
   /**
@@ -256,7 +285,9 @@ export class WorkspacesService {
             ...(dto.selectedNetwork !== undefined
               ? { selectedNetwork: dto.selectedNetwork }
               : {}),
-            ...(dto.archived !== undefined ? { archived: dto.archived } : {}),
+            ...(dto.archived !== undefined
+              ? { archived: dto.archived, archivedAt: dto.archived ? new Date() : null }
+              : {}),
             revision: { increment: 1 },
           },
         });
