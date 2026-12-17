@@ -5,7 +5,14 @@ import {
   IsISO8601,
   Min,
   Max,
+  Matches,
+  MaxLength,
 } from "class-validator";
+
+/** #1510: audit filter values are identifiers such as `share.revoked` or `workspace`. */
+const FILTER_PATTERN = /^[A-Za-z0-9_.:-]+$/;
+const filterMessage = (field: string) =>
+  `${field} may only contain letters, digits, ".", "_", ":" and "-" (max 100 chars)`;
 import { Type } from "class-transformer";
 
 import { ApiPropertyOptional } from "@nestjs/swagger";
@@ -18,11 +25,15 @@ export class ListAuditDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(100, { message: filterMessage("action") })
+  @Matches(FILTER_PATTERN, { message: filterMessage("action") })
   action?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(100, { message: filterMessage("resourceType") })
+  @Matches(FILTER_PATTERN, { message: filterMessage("resourceType") })
   resourceType?: string;
 
   @ApiPropertyOptional()
@@ -67,6 +78,7 @@ export class ListAuditDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(100_000)
   skip?: number;
 
   /** Page size for offset-based pagination (max 100). */
@@ -103,6 +115,8 @@ export class ListAuditDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(100, { message: filterMessage("type") })
+  @Matches(FILTER_PATTERN, { message: filterMessage("type") })
   type?: string;
 
   /** Issue #1273: alias of `createdAfter` (`?from=`). */

@@ -5,6 +5,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  NotFoundException,
+  Param,
   Post,
   Query,
   Res,
@@ -12,7 +14,7 @@ import {
   ValidationPipe,
 } from "@nestjs/common";
 import type { Response } from "express";
-import { AuditService } from "../../lib/audit.service.js";
+import { AuditCursorError, AuditService } from "../../lib/audit.service.js";
 import { PruneAuditLogsDto } from "./prune-audit-logs.dto.js";
 import { ListAuditDto } from "./audit.dto.js";
 import { OwnerKeyGuard } from "../../auth/owner-key.guard.js";
@@ -181,6 +183,13 @@ export class AuditController {
   async getAuditLogs(
     @Query(new ValidationPipe({ transform: true })) query: ListAuditDto,
   ) {
+    // #1509: cursor pagination cannot be combined with page/skip offsets.
+    if (query.cursor !== undefined && (query.page !== undefined || query.skip !== undefined)) {
+      throw new BadRequestException({
+        code: "VALIDATION_ERROR",
+        message: "cursor cannot be combined with page or skip",
+      });
+    }
     // The export filter names and aliases (from/to/type) apply to the list too.
     const filters = resolveAuditExportFilters(query);
     try {
@@ -211,8 +220,16 @@ export class AuditController {
   // Issue #1137: 24-hour summary metrics for security dashboards.
   @ApiOperation({ summary: "Summary" })
   @Get("summary")
-  async summary() {
-    return this.auditService.summary();
+  async summary(@Query("windowHours") windowHours?: string) {
+    if (windowHours === undefined || windowHours === "") return this.auditService.summary();
+    const hours = Number(windowHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+      throw new BadRequestException({
+        code: "VALIDATION_ERROR",
+        message: "windowHours must be a whole number between 1 and 720",
+      });
+    }
+    return this.auditService.summary(hours);
   }
 
   @ApiOperation({ summary: "Prune" })
@@ -229,5 +246,13 @@ export class AuditController {
   @HttpCode(HttpStatus.OK)
   pruneLegacy(@Body() dto: PruneAuditLogsDto) {
     return this.auditService.prune(dto.olderThanDays);
+  }
+
+  @ApiOperation({ summary: "Get audit record by id" })
+  @Get(":id")
+  async getById(@Param("id") id: string) {
+    const record = await this.auditService.findById(id);
+    if (!record) throw new NotFoundException("Audit record not found");
+    return record;
   }
 }
