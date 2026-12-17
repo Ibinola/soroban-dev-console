@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Put, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Optional, Put, Post, UseGuards } from "@nestjs/common";
+import { AuditService } from "../../lib/audit.service.js";
+import { RuntimeConfigActionDto } from "./runtime-config.dto.js";
 import { AdminKeyGuard } from "../../common/guards/admin-key.guard.js";
 import { RuntimeConfigService } from "./runtime-config.service.js";
 
@@ -6,7 +8,10 @@ import { ApiOperation, ApiTags } from "@nestjs/swagger";
 @ApiTags("runtime-config")
 @Controller("runtime-config")
 export class RuntimeConfigController {
-  constructor(private readonly service: RuntimeConfigService) {}
+  constructor(
+    private readonly service: RuntimeConfigService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   @ApiOperation({ summary: "Get" })
   @Get()
@@ -24,15 +29,23 @@ export class RuntimeConfigController {
   /** INFRA-832: Force redistribute config. */
   @ApiOperation({ summary: "Redistribute" })
   @Post("redistribute")
-  redistribute() {
-    return this.service.redistribute();
+  redistribute(@Body() body: RuntimeConfigActionDto = {}) {
+    const config = this.service.redistribute();
+    void this.audit?.log({
+      actor: "api:runtime-config",
+      action: "config.redistributed",
+      resourceType: "runtime_config",
+      resourceId: config.profile,
+      summary: body?.reason ?? "Runtime config redistributed",
+    });
+    return config;
   }
 
   /** #776: Hot-reload feature flags without restarting the API. */
   @ApiOperation({ summary: "Reload" })
   @Post("reload")
-  reload() {
-    return this.service.reload();
+  reload(@Body() _body: RuntimeConfigActionDto = {}) {
+    return this.service.reload("api:runtime-config");
   }
 
   /** Current maintenance (read-only) mode. */

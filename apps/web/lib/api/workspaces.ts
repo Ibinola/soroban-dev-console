@@ -44,15 +44,26 @@ async function apiFetch<T>(
   });
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({})) as ApiEnvelope<any>;
+    const body = await res.json().catch(() => ({})) as ApiEnvelope<any> & {
+      message?: string | string[];
+      code?: string;
+    };
     if (body && body.error) {
       throw new ApiError(
         `${body.error.message} [${correlationId}]`,
         body.error.code,
         body.error.details,
+        res.status,
       );
     }
-    throw new Error(`API error ${res.status}: ${res.statusText} [${correlationId}]`);
+    // #1520: Nest-style `{ message, code }` bodies and non-JSON failures still become ApiError.
+    const message = Array.isArray(body?.message) ? body.message.join(", ") : body?.message;
+    throw new ApiError(
+      `${message || `API error ${res.status}: ${res.statusText}`} [${correlationId}]`,
+      body?.code ?? `HTTP_${res.status}`,
+      undefined,
+      res.status,
+    );
   }
 
   // We assume for now that the backend might or might not wrap success responses
@@ -69,6 +80,7 @@ export class ApiError extends Error {
     public message: string,
     public code: string,
     public details?: any,
+    public status?: number,
   ) {
     super(message);
     this.name = "ApiError";
