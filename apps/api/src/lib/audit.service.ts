@@ -224,6 +224,11 @@ export class AuditService {
     );
   }
 
+  /** #1511: one audit record, or null when the id is unknown. */
+  async findById(id: string) {
+    return this.prisma.auditLog.findUnique({ where: { id } });
+  }
+
   async findByResource(resourceType: string, resourceId: string) {
     return this.prisma.auditLog.findMany({
       where: { resourceType, resourceId },
