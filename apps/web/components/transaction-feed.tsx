@@ -185,6 +185,12 @@ export function TransactionFeed() {
         <CardContent className="flex h-[300px] flex-col items-center justify-center gap-2 text-muted-foreground">
           <Activity className="h-8 w-8 opacity-50" />
           <p>Connect wallet to view transactions</p>
+          <p className="max-w-xs text-center text-xs">
+            Connect a wallet to see its recent activity on mainnet, testnet or futurenet.
+          </p>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/account">Go to account to connect</Link>
+          </Button>
         </CardContent>
       </Card>
     );
@@ -220,6 +226,7 @@ export function TransactionFeed() {
               onClick={handleRefresh}
               title="Refresh"
               disabled={feedState === "loading"}
+              aria-busy={feedState === "loading"}
               aria-label="Refresh transaction feed"
             >
               <RefreshCw className={`h-4 w-4 ${feedState === "loading" ? "animate-spin" : ""}`} />

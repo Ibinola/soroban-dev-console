@@ -143,6 +143,15 @@ export function NetworkSwitcher() {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="end" className="w-60">
+        {activeNet.rpcUrl && (
+          <p
+            className="truncate px-2 py-1 font-mono text-[10px] text-muted-foreground"
+            title={activeNet.rpcUrl}
+            data-testid="active-rpc-url"
+          >
+            {activeNet.rpcUrl}
+          </p>
+        )}
         {allNetworks.map((network) => (
           <DropdownMenuItem
             key={network.id}

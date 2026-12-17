@@ -294,6 +294,12 @@ export class ListWorkspacesDto {
   @IsString()
   tag?: string;
 
+  /** #1496: partial, case-insensitive match on workspace name. */
+  @ApiPropertyOptional({ example: "demo" })
+  @IsOptional()
+  @IsString()
+  name?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(({ value }) => value === "true" || value === true)
