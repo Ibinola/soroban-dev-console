@@ -43,9 +43,22 @@ let customWhitelist: Set<string> | null = null;
 export function setCustomWhitelist(methods: string[]) {
   customWhitelist = new Set(methods);
 }
+/** #1515: allowlist decisions since start, reported by the RPC health metrics. */
+const policyStats = { allowed: 0, blocked: 0, blockedByMethod: {} as Record<string, number> };
+
+export function getMethodPolicyStats() {
+  return { ...policyStats, blockedByMethod: { ...policyStats.blockedByMethod } };
+}
+
 export function isMethodAllowed(method: string): boolean {
-  if (customWhitelist) return customWhitelist.has(method);
-  return ALLOWED_METHODS.has(method);
+  const allowed = customWhitelist ? customWhitelist.has(method) : ALLOWED_METHODS.has(method);
+  if (allowed) {
+    policyStats.allowed++;
+  } else {
+    policyStats.blocked++;
+    policyStats.blockedByMethod[method] = (policyStats.blockedByMethod[method] ?? 0) + 1;
+  }
+  return allowed;
 }
 
 export function getMethodPolicy(method: string): MethodPolicy {

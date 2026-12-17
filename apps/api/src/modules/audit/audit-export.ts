@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BadRequestException } from "@nestjs/common";
 
 /**
  * Issue #1273: audit log CSV export — shared filter and row-limit resolution.
@@ -88,6 +89,25 @@ export function resolveAuditExportFilters(
     ...(createdAfter ? { createdAfter } : {}),
     ...(createdBefore ? { createdBefore } : {}),
   };
+}
+
+/** #1513: widest createdAfter..createdBefore span an export may request (AUDIT_EXPORT_MAX_RANGE_DAYS). */
+export const AUDIT_EXPORT_MAX_RANGE_DAYS = Number(process.env.AUDIT_EXPORT_MAX_RANGE_DAYS) || 366;
+
+/** #1513: resolve export filters and reject inverted or over-wide date ranges. */
+export function resolveBoundedAuditExportFilters(query: AuditExportFilterQuery): AuditExportFilters {
+  const filters = resolveAuditExportFilters(query);
+  if (!filters.createdAfter || !filters.createdBefore) return filters;
+  const spanMs = Date.parse(filters.createdBefore) - Date.parse(filters.createdAfter);
+  if (spanMs < 0) {
+    throw new BadRequestException("createdBefore (to) must not be earlier than createdAfter (from)");
+  }
+  if (spanMs > AUDIT_EXPORT_MAX_RANGE_DAYS * 86_400_000) {
+    throw new BadRequestException(
+      `Export range exceeds ${AUDIT_EXPORT_MAX_RANGE_DAYS} days; narrow from/to and export in parts`,
+    );
+  }
+  return filters;
 }
 
 /** #1559: longest export filename, extension included. */

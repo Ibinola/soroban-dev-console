@@ -50,7 +50,8 @@ export const RpcProxyRequestSchema = z.union([
 type RpcNetwork = z.infer<typeof networkSchema>;
 
 const MAX_BATCH_REQUESTS = 25;
-const MAX_PAYLOAD_BYTES = 50_000;
+/** #1514: largest serialized JSON-RPC body the proxy forwards (RPC_MAX_PAYLOAD_BYTES). */
+const MAX_PAYLOAD_BYTES = Number(process.env.RPC_MAX_PAYLOAD_BYTES) || 50_000;
 const RPC_MAX_JSON_DEPTH = Number(process.env.RPC_MAX_JSON_DEPTH) || 10;
 const RPC_MAX_STRING_LENGTH = Number(process.env.RPC_MAX_STRING_LENGTH) || 10_000;
 
@@ -72,7 +73,11 @@ export class RpcService {
   async proxy(network: string, payload: unknown): Promise<ProxiedRpcResponse> {
     const parsedNetwork = networkSchema.safeParse(network);
     if (!parsedNetwork.success) {
-      throw new BadRequestException("Unsupported network");
+      throw new BadRequestException({
+        code: "UNSUPPORTED_NETWORK",
+        message: `Unsupported network "${network}". Supported: ${networkSchema.options.join(", ")}`,
+        supportedNetworks: networkSchema.options,
+      });
     }
 
     // Issue #950: validate the raw payload against RpcProxyRequestSchema and
@@ -135,9 +140,12 @@ export class RpcService {
 
     const serializedPayload = JSON.stringify(parsedPayload.data);
     if (serializedPayload.length > MAX_PAYLOAD_BYTES) {
-      throw new PayloadTooLargeException(
-        `RPC payload exceeds limit of ${MAX_PAYLOAD_BYTES} bytes`
-      );
+      throw new PayloadTooLargeException({
+        code: "RPC_PAYLOAD_TOO_LARGE",
+        message: `RPC payload exceeds limit of ${MAX_PAYLOAD_BYTES} bytes`,
+        limitBytes: MAX_PAYLOAD_BYTES,
+        actualBytes: serializedPayload.length,
+      });
     }
 
     // BE-008: Get ordered endpoints (healthy first).
