@@ -69,8 +69,8 @@ export class WorkspacesController {
 
   @ApiOperation({ summary: "Get" })
   @Get(":id")
-  get(@Param("id") id: string, @Req() req: Request) {
-    return this.workspacesService.get(id, (req as OwnerKeyRequest).ownerKey);
+  get(@Param("id") id: string, @Req() req: Request, @Query("include") include?: string) {
+    return this.workspacesService.get(id, (req as OwnerKeyRequest).ownerKey, include);
   }
 
   @ApiOperation({ summary: "Create" })
@@ -202,6 +202,13 @@ export class WorkspacesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param("id") id: string, @Req() req: Request) {
     await this.workspacesService.remove(id, (req as OwnerKeyRequest).ownerKey);
+  }
+
+  @ApiOperation({ summary: "Duplicate workspace" })
+  @Post(":id/duplicate")
+  @HttpCode(HttpStatus.CREATED)
+  duplicate(@Param("id") id: string, @Body() body: { name?: string }, @Req() req: Request) {
+    return this.workspacesService.duplicate(id, (req as OwnerKeyRequest).ownerKey, body?.name);
   }
 
   @ApiOperation({ summary: "Import workspace" })

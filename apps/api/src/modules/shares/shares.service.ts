@@ -36,11 +36,14 @@ function sortJsonKeys(obj: any): any {
   return result;
 }
 
-import { IsString, IsOptional, IsInt, Min, Max, IsIn } from "class-validator";
+import { IsString, IsOptional, IsInt, Min, Max, IsIn, MaxLength } from "class-validator";
 import { Type } from "class-transformer";
 import { PrismaService } from "../../lib/prisma.service.js";
 import { sanitizeSnapshotPayload } from "./share-payload-sanitizer.js";
 import { normalizePagination, toPaginatedEnvelope } from "../../lib/pagination.js";
+
+/** #1504: longest share label accepted on create. */
+export const SHARE_LABEL_MAX_LENGTH = 120;
 
 export class CreateShareDto {
   @IsString()
@@ -48,6 +51,9 @@ export class CreateShareDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(SHARE_LABEL_MAX_LENGTH, {
+    message: `label must be at most ${SHARE_LABEL_MAX_LENGTH} characters`,
+  })
   label?: string;
 
   /**
